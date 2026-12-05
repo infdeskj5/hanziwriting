@@ -21,11 +21,6 @@ on:
         type: boolean
         required: false
         default: false
-      create_release:
-        description: "Publish a GitHub Release (uncheck to build test APKs only)"
-        type: boolean
-        required: false
-        default: true
 
 permissions:
   contents: write
@@ -178,43 +173,30 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x gradlew
 
-      - name: Build APKs (debug + non-debuggable bench)
-        run: ./gradlew assembleDebug assembleBench
-
-      # Artifacts are downloadable from the run page on a phone (GitHub -> repo
-      # -> Actions -> run -> Artifacts), no PC/ADB needed.
-      - name: Upload bench APK (performance testing)
-        uses: actions/upload-artifact@v4
-        with:
-          name: hanzi-bench-apk
-          path: app/build/outputs/apk/bench/*.apk
-          if-no-files-found: error
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: hanzi-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+      # The non-debuggable bench build is the shipped APK: debuggable builds get
+      # far less ART optimisation and are visibly slow on large lists. It is
+      # signed with the committed debug keystore, so it installs as an in-place
+      # update over every earlier release.
+      - name: Build bench APK
+        run: ./gradlew assembleBench
 
       - name: Prepare release asset
-        if: ${{ inputs.create_release }}
         env:
           INPUT_TAG: ${{ env.TAG_NAME }}
           INPUT_RELEASE_NAME: ${{ inputs.release_name }}
         run: |
+          set -euo pipefail
           SAFE_TAG=$(echo "$INPUT_TAG" | tr ' /' '--')
           APK_NAME="HanziWriting-${SAFE_TAG}.apk"
           RELEASE_NAME="$INPUT_RELEASE_NAME"
           if [ -z "$RELEASE_NAME" ]; then
             RELEASE_NAME="$INPUT_TAG"
           fi
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          cp app/build/outputs/apk/bench/app-bench.apk "$APK_NAME"
           echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
           echo "RELEASE_NAME=$RELEASE_NAME" >> "$GITHUB_ENV"
 
       - name: Create GitHub Release
-        if: ${{ inputs.create_release }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}

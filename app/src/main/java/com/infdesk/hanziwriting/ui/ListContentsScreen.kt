@@ -3,17 +3,19 @@ package com.infdesk.hanziwriting.ui
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +23,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,9 +35,19 @@ import com.infdesk.hanziwriting.utils.DebugLog
 import com.infdesk.hanziwriting.utils.Diagnostics
 import kotlinx.coroutines.launch
 
+/**
+ * The loaded items, list name and scroll state are owned by HanziWritingApp, so
+ * opening Word Details or Practice from here and coming back restores the list
+ * exactly where it was, without a reload or a jump to the bottom.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ListContentsScreen(
     listId: Int,
+    listState: LazyListState,
+    cachedName: String?,
+    cachedItems: List<String>?,
+    onItemsLoaded: (name: String, items: List<String>) -> Unit,
     selectedItems: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
     onBackClick: () -> Unit,
@@ -45,10 +59,11 @@ fun ListContentsScreen(
     val context = LocalContext.current
     val dao = remember { AppDatabase.getDatabase(context).hanziDao() }
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    var characters by remember(listId) { mutableStateOf<List<String>>(emptyList()) }
-    var listName by remember(listId) { mutableStateOf("List contents") }
-    var isLoading by remember(listId) { mutableStateOf(true) }
+    val haptic = LocalHapticFeedback.current
+    val characters = cachedItems.orEmpty()
+    val listName = cachedName ?: "List contents"
+    val isLoading = cachedItems == null
+    var itemToAdd by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     var showAddSelectedDialog by remember { mutableStateOf(false) }
@@ -62,18 +77,22 @@ fun ListContentsScreen(
         val openSeq = Diagnostics.openSequence(listId)
         val sinceTap = Diagnostics.sinceMark("listTap:$listId")
         val t0 = SystemClock.elapsedRealtime()
-        isLoading = true
-        try {
+        val hadCache = cachedItems != null
+        run {
             val tQ0 = SystemClock.elapsedRealtime()
             val lists = dao.getAllLists()
             val raw = dao.getCharactersInListInInsertionOrder(listId)
             val tQ1 = SystemClock.elapsedRealtime()
             val loadedCharacters = raw.distinct()
             val tP1 = SystemClock.elapsedRealtime()
-            listName = lists.firstOrNull { it.listId == listId }?.name ?: "List contents"
-            characters = loadedCharacters
+            val loadedName = lists.firstOrNull { it.listId == listId }?.name ?: "List contents"
+            // A returning visit already shows the cached rows; this silent refresh
+            // only changes them if the list was edited elsewhere. Keyed rows keep
+            // the scroll position.
+            if (loadedCharacters != cachedItems || loadedName != cachedName) {
+                onItemsLoaded(loadedName, loadedCharacters)
+            }
             onSelectionChange(selectedItems.intersect(loadedCharacters.toSet()))
-            isLoading = false
             // Wait for the first frame that actually shows the rows.
             withFrameNanos { }
             val tFirst = SystemClock.elapsedRealtime()
@@ -81,10 +100,8 @@ fun ListContentsScreen(
                 "ListContents",
                 "list=$listId open=#$openSeq sinceTapMs=$sinceTap rows=${raw.size} " +
                     "distinct=${loadedCharacters.size} queryMs=${tQ1 - tQ0} prepMs=${tP1 - tQ1} " +
-                    "firstFrameMs=${tFirst - t0} totalMs=${tFirst - t0}"
+                    "firstFrameMs=${tFirst - t0} totalMs=${tFirst - t0} cached=$hadCache"
             )
-        } finally {
-            isLoading = false
         }
     }
 
@@ -166,7 +183,21 @@ fun ListContentsScreen(
                                         MaterialTheme.colorScheme.surfaceVariant
                                     }
                                 )
-                                .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                // Tap anywhere outside the buttons: item details.
+                                // Long-press: toggle selection.
+                                .combinedClickable(
+                                    onClickLabel = "View details",
+                                    onLongClickLabel = if (isSelected) "Deselect" else "Select",
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onSelectionChange(
+                                            if (isSelected) selectedItems - item else selectedItems + item
+                                        )
+                                    },
+                                    onClick = { onWordClick(item) }
+                                )
+                                .heightIn(min = 56.dp)
+                                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -177,22 +208,22 @@ fun ListContentsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
+                                onClick = { itemToAdd = item },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = "Add $item to another list",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
                                 onClick = { onPracticeItemClick(item) },
-                                modifier = Modifier.size(42.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(
                                     Icons.Default.PlayArrow,
                                     contentDescription = "Practice $item",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(
-                                onClick = { onWordClick(item) },
-                                modifier = Modifier.size(42.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Info,
-                                    contentDescription = "View details for $item",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -281,7 +312,7 @@ fun ListContentsScreen(
                                 toDelete.chunked(400).forEach { chunk ->
                                     dao.deleteSelectedListItems(listId, chunk)
                                 }
-                                characters = characters.filterNot { it in deleteSet }
+                                onItemsLoaded(listName, characters.filterNot { it in deleteSet })
                                 onSelectionChange(selectedItems - deleteSet)
                                 showDeleteConfirmation = false
                             } finally {
@@ -361,6 +392,20 @@ fun ListContentsScreen(
                     onClick = { if (!isBusy) showAddSelectedDialog = false },
                     enabled = !isBusy
                 ) { Text("Close") }
+            }
+        )
+    }
+
+    itemToAdd?.let { item ->
+        AddToListDialog(
+            item = item,
+            onDismiss = { itemToAdd = null },
+            onAdded = { destination ->
+                Toast.makeText(
+                    context,
+                    "Added '$item' to '${destination.name}'.",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         )
     }

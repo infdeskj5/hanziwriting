@@ -58,8 +58,11 @@ android {
         // SoC; all performance measurements must use this variant.
         // Install it OVER an existing install (same signing key) so the database,
         // lists and compiled-code state are preserved.
+        // This is the variant CI publishes in GitHub Releases and the one Android
+        // Studio selects by default.
         create("bench") {
             initWith(getByName("release"))
+            isDefault = true
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
             isDebuggable = false

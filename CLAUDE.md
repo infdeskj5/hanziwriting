@@ -9,12 +9,11 @@ Single-module Android app (`:app`, package `com.infdesk.hanziwriting`) for pract
 ## Build commands
 
 ```bash
-./gradlew assembleDebug          # debug APK
-./gradlew assembleBench          # non-debuggable "bench" APK (use for ANY performance measurement)
-./gradlew assembleDebug assembleBench   # what CI runs
+./gradlew assembleBench          # non-debuggable "bench" APK: the default variant and what CI ships
+./gradlew assembleDebug          # debuggable APK, local debugging only
 ```
 
-- `bench` is a release-derived, non-debuggable build type signed with the debug key. Debuggable builds get much less ART optimisation, so Compose timings from debug builds are not meaningful.
+- `bench` is a release-derived, non-debuggable build type signed with the debug key, marked `isDefault`. Debuggable builds get much less ART optimisation and are visibly slow on the large HSK/TOCFL lists, so Compose timings from debug builds are not meaningful.
 - `app/debug.keystore` is committed on purpose: all builds (debug and bench, CI and local) share one signing key so APKs install as in-place updates and keep the user's database, lists and compiled code. Do not delete or regenerate it.
 - `BuildConfig.BUILD_ID` is the first 7 chars of `GITHUB_SHA` (or `local`), so exported diagnostic reports show which commit is running.
 
@@ -52,7 +51,7 @@ Bump `CURRENT_INIT_VERSION` when existing installs must run init again.
 ## Architecture
 
 - `data/`: Room entities (`HanziCharacter`, `HanziGraphics` with raw MakeMeAHanzi JSON, `PracticeList`/`ListItem`, `HanziWordForm` for simplified↔traditional, `VocabularyEntry` for HSK/TOCFL levels, and `StudyListBinding` linking a curriculum level to an auto-created list). There is one `HanziDao`.
-- `ui/`: all Compose screens. Navigation does **not** use Navigation-Compose. `HanziWritingApp()` in `MainScreen.kt` keeps routing in `remember` state (`currentScreen`, `wordBackStack`, `practiceCharacter`, `practiceListId`, `listContentsId`, `customPracticeItems`) and derives a `displayState` from it. Search and Lists state is hoisted there so it survives drill-down. The list display order is kept separately in SharedPreferences (`hanzi_list_order`).
+- `ui/`: all Compose screens. Navigation does **not** use Navigation-Compose. `HanziWritingApp()` in `MainScreen.kt` keeps routing in `remember` state (`wordBackStack`, `practiceCharacter`, `practiceListId`, `listContentsId`, `customPracticeItems`) and derives a `displayState` from it. The three top-level tabs are pages of a `HorizontalPager`, and its `pagerState` is the source of the current tab. Search, Lists and List Contents state (items, scroll position) is hoisted there so it survives drill-down. The list display order is kept separately in SharedPreferences (`hanzi_list_order`).
 - Practice flow: `PracticeViewModel` runs a per-character sequence of `PracticePhase`s. Stroke drawing is in `HanziCanvas`/`AnimationCanvas`, and `utils/StrokeEvaluator` matches strokes. Success counts are stored in `ProgressStore` (SharedPreferences).
 - `utils/`: `IdsParser` (character decomposition), `PinyinUtils`, `HanziTransform`, plus the diagnostics stack.
 - Note: `ui/AppState.kt` and `ui/ProgressStore.kt` declare `package com.infdesk.hanziwriting.utils` even though they live in `ui/`. Import them from `utils`.
@@ -64,4 +63,4 @@ Performance and bug investigation relies on on-device logs, not adb:
 - `Diagnostics` is measurement-only instrumentation (marks, list-open sequences, DB report, StrictMode, animation counts) and must not change app behaviour.
 - `CrashHandler` captures uncaught exceptions.
 
-Test builds are installed from the CI run's artifacts (`hanzi-bench-apk`, `hanzi-debug-apk`), often on a phone.
+CI uploads no workflow artifacts. Each run builds only the bench APK and attaches it to a GitHub Release (`HanziWriting-<tag>.apk`), which is installed on a phone. Use the `draft` input for test builds.

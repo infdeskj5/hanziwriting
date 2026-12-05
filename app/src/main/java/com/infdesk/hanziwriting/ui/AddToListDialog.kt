@@ -27,7 +27,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun AddToListDialog(
     item: String,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAdded: (PracticeList) -> Unit = {}
 ) {
     val context = LocalContext.current
     val dao = remember { AppDatabase.getDatabase(context).hanziDao() }
@@ -90,6 +91,7 @@ fun AddToListDialog(
                     lists = refreshedLists
                     newListName = ""
                     showCreateDialog = false
+                    onAdded(createdList)
                     onDismiss()
                 }
             } catch (error: Exception) {
@@ -175,6 +177,7 @@ fun AddToListDialog(
                                                         ListItem(listId = list.listId, character = item)
                                                     )
                                                     alreadyAddedListIds = alreadyAddedListIds + list.listId
+                                                    onAdded(list)
                                                     onDismiss()
                                                 } finally {
                                                     isSaving = false

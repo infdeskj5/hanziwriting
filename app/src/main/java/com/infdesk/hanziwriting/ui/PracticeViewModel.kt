@@ -51,9 +51,14 @@ data class CharacterProgress(
     val strokes: List<String> = emptyList(),
     val orderedComponents: List<ComponentInfo> = emptyList(),
     val idsRoot: IdsNode? = null,
-    val leafRank: Map<Int, Int> = emptyMap()
+    val leafRank: Map<Int, Int> = emptyMap(),
+    /** True when the character has no dictionary row or no stroke graphics
+     * (punctuation, Latin letters, rare glyphs). It has no phases and is skipped,
+     * instead of leaving the practice screen blank or impossible to finish. */
+    val unavailable: Boolean = false
 ) {
     fun getPhases(): List<PracticePhase> {
+        if (unavailable) return emptyList()
         val list = mutableListOf(
             PracticePhase.ANIMATION,
             PracticePhase.TRACE_WITH_TEMPLATE
@@ -97,6 +102,11 @@ class PracticeViewModel(
         private set
     var totalErrors by mutableIntStateOf(0)
         private set
+    /** True once every requested character has been loaded or skipped. */
+    var loadFinished by mutableStateOf(false)
+        private set
+    /** Characters that could not be practised, shown to the user. */
+    val skippedCharacters = mutableStateListOf<String>()
     val currentStrokePoints = mutableStateListOf<Offset>()
     val completedStrokes = mutableStateListOf<List<Offset>>()
     val selectedComponents = mutableStateListOf<String>()
@@ -146,18 +156,24 @@ class PracticeViewModel(
             Diagnostics.vm.incrementAndGet()
         }
         characters.clear()
+        skippedCharacters.clear()
+        loadFinished = false
         resetStrokeState()
         isAllComplete = false
         waitingForNext = false
         currentGlobalPhaseIndex = 0
         currentCharIndex = 0
-        input.forEach { characters.add(CharacterProgress(character = it.toString())) }
+        // Whitespace can never be practised; other non-Hanzi symbols are
+        // skipped after lookup so the user can see what was left out.
+        input.filterNot { it.isWhitespace() }
+            .forEach { characters.add(CharacterProgress(character = it.toString())) }
         DebugLog.d(
             "PracticeLoad",
             "request chars=${characters.size} distinct=${input.toList().distinct().size}"
         )
         if (characters.isEmpty()) {
             isAllComplete = true
+            loadFinished = true
             return
         }
         Diagnostics.vmJobs.incrementAndGet()
@@ -173,7 +189,14 @@ class PracticeViewModel(
                             .onFailure { DebugLog.e("PracticeLoad", "load failed for $character", it) }
                             .getOrNull()
                             ?.also { cache[character] = it }
-                    if (loaded != null) {
+                    if (loaded == null) {
+                        characters[index] = CharacterProgress(character, unavailable = true)
+                        if (character !in skippedCharacters) skippedCharacters.add(character)
+                        // The user may be waiting on this slot: move past it.
+                        if (firstReady && index == currentCharIndex && !waitingForNext) {
+                            alignCurrentPosition()
+                        }
+                    } else {
                         characters[index] = loaded
                         if (!firstReady) {
                             firstReady = true
@@ -188,7 +211,8 @@ class PracticeViewModel(
                     // Cooperate so a long list never monopolises the main thread.
                     if (index % 8 == 0) yield()
                 }
-                alignCurrentPosition()
+                if (!waitingForNext) alignCurrentPosition()
+                loadFinished = true
                 DebugLog.d(
                     "PracticeLoad",
                     "done chars=${characters.size} cached=${cache.size} " +
@@ -203,8 +227,13 @@ class PracticeViewModel(
     /** Loads one character; all JSON/IDS parsing happens off the main thread. */
     private suspend fun buildProgress(character: String): CharacterProgress? {
         val dao = database.hanziDao()
-        val charData = dao.getCharacterExact(character) ?: return null
         val rawJson = dao.getGraphics(character)?.rawJson
+        // Without stroke graphics nothing can be drawn or traced.
+        if (rawJson.isNullOrBlank()) return null
+        // Some traditional glyphs have graphics but no dictionary row (they only
+        // occur inside multi-character words). They are still writable.
+        val charData = dao.getCharacterExact(character)
+            ?: HanziCharacter(character = character, pinyin = "", definition = "")
         return withContext(Dispatchers.Default) {
             var medians: List<List<List<Double>>> = emptyList()
             var strokes: List<String> = emptyList()
@@ -218,6 +247,7 @@ class PracticeViewModel(
                     strokes = jsonMap["strokes"] as? List<String> ?: emptyList()
                 }
             }
+            if (medians.isEmpty()) return@withContext null
             val idsRoot = IdsParser.parse(charData.decomposition)
             val leaves = IdsParser.getLeavesWithIndex(idsRoot)
             val firstAppearance = mutableMapOf<Int, Int>()
@@ -325,7 +355,10 @@ class PracticeViewModel(
     private fun isAbsoluteLastStep(): Boolean {
         if (practiceCharactersIndividually) {
             val phasesForCurrentCharacter = currentChar?.getPhases().orEmpty()
-            return currentCharIndex == characters.lastIndex &&
+            // Later characters without phases (unavailable) do not count.
+            val hasLaterCharacter = (currentCharIndex + 1 until characters.size)
+                .any { characters[it].getPhases().isNotEmpty() }
+            return !hasLaterCharacter &&
                 phasesForCurrentCharacter.lastOrNull() == currentGlobalPhase
         }
         if (currentGlobalPhaseIndex != allPossiblePhases.lastIndex) return false
@@ -351,14 +384,11 @@ class PracticeViewModel(
                 val nextPhase = phasesForCurrentCharacter[currentPhasePosition + 1]
                 currentGlobalPhaseIndex = allPossiblePhases.indexOf(nextPhase)
             } else {
+                // alignCurrentPosition skips unavailable characters and marks the
+                // session complete when nothing is left.
                 currentCharIndex++
-                if (currentCharIndex >= characters.size) {
-                    isAllComplete = true
-                    resetStrokeState()
-                    return
-                }
-                val firstPhase = characters[currentCharIndex].getPhases().first()
-                currentGlobalPhaseIndex = allPossiblePhases.indexOf(firstPhase)
+                currentGlobalPhaseIndex = 0
+                alignCurrentPosition()
             }
             resetStrokeState()
             return

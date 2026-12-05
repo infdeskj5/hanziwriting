@@ -1,8 +1,13 @@
 package com.infdesk.hanziwriting.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
@@ -27,6 +32,7 @@ import com.infdesk.hanziwriting.utils.AppState
 import com.infdesk.hanziwriting.utils.DebugLog
 import com.infdesk.hanziwriting.utils.Diagnostics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class Screen(val title: String, val icon: ImageVector) {
@@ -96,6 +102,7 @@ fun InitializationFailureScreen(onRetry: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HanziWritingApp() {
     val context = LocalContext.current
@@ -132,11 +139,20 @@ fun HanziWritingApp() {
             .onSuccess { cachedLists = applySavedListOrder(it) }
     }
 
-    var currentScreen by remember { mutableStateOf<Screen>(Screen.Search) }
+    val scope = rememberCoroutineScope()
+    // The three top-level tabs live in a HorizontalPager: swipe between them, or
+    // tap the bottom bar. The pager state is the single source of the current tab.
+    val pagerState = rememberPagerState(pageCount = { Screen.entries.size })
+    val currentScreen = Screen.entries[pagerState.currentPage]
     var wordBackStack by remember { mutableStateOf<List<String>>(emptyList()) }
     var practiceCharacter by remember { mutableStateOf<String?>(null) }
     var practiceListId by remember { mutableStateOf<Int?>(null) }
     var listContentsId by remember { mutableStateOf<Int?>(null) }
+    // List Contents data and scroll position live here, not in the screen, so
+    // returning from Word Details or Practice restores the exact position.
+    var listContentsName by remember { mutableStateOf<String?>(null) }
+    var listContentsItems by remember { mutableStateOf<List<String>?>(null) }
+    var listContentsListState by remember { mutableStateOf(LazyListState()) }
     // Keep selected entries when returning from custom practice to list contents.
     var selectedListItems by remember { mutableStateOf<Set<String>>(emptySet()) }
     var customPracticeItems by remember { mutableStateOf<List<String>?>(null) }
@@ -159,19 +175,20 @@ fun HanziWritingApp() {
         listContentsId != null -> "ListContents"
         else -> currentScreen.name
     }
-    var previousDisplayState by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(displayState) {
         DebugLog.d("Route", "display=$displayState")
-        // List Contents cannot create/delete a list, so returning from it should reuse
-        // the existing snapshot and LazyColumn state without a database refresh.
-        // Other routes may create lists, so refresh when returning from those routes.
-        val returningFromListContents =
-            displayState == "Lists" && previousDisplayState == "ListContents"
-        if (displayState == "Lists" && !returningFromListContents) {
+        // Any route can create a list (Add to List dialogs, Settings), so refresh
+        // the small list table whenever Lists becomes visible. Unchanged data is
+        // structurally equal, so it causes no recomposition or scroll change.
+        if (displayState == "Lists") {
             runCatching { listDao.getAllLists() }
                 .onSuccess { cachedLists = applySavedListOrder(it) }
         }
-        previousDisplayState = displayState
+    }
+    val isTopLevel = displayState == "Search" || displayState == "Lists" || displayState == "Settings"
+    // Back from Lists or Settings returns to Search instead of leaving the app.
+    BackHandler(enabled = isTopLevel && pagerState.currentPage != 0) {
+        scope.launch { pagerState.animateScrollToPage(0) }
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -193,14 +210,19 @@ fun HanziWritingApp() {
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 0.dp
             ) {
-                Screen.entries.forEach { screen ->
+                Screen.entries.forEachIndexed { index, screen ->
                     NavigationBarItem(
                         icon = { Icon(screen.icon, contentDescription = screen.title) },
                         label = { Text(screen.title) },
-                        selected = currentScreen == screen,
+                        selected = pagerState.targetPage == index,
                         enabled = showBottomNavigation,
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary
+                        ),
                         onClick = {
-                            currentScreen = screen
+                            scope.launch { pagerState.animateScrollToPage(index) }
                             wordBackStack = emptyList()
                             practiceCharacter = null
                             practiceListId = null
@@ -216,8 +238,7 @@ fun HanziWritingApp() {
         // The bottom bar keeps a constant measured height on every route so Lists
         // never shifts when navigating to/from List Contents. Its content inset is
         // applied only to the three top-level tabs; child pages use the full height.
-        val mainTabContent = displayState == "Search" ||
-            displayState == "Lists" || displayState == "Settings"
+        val mainTabContent = isTopLevel
         val layoutDirection = LocalLayoutDirection.current
         val contentPadding = PaddingValues(
             start = paddingValues.calculateStartPadding(layoutDirection),
@@ -237,16 +258,45 @@ fun HanziWritingApp() {
         // avoidable frame drops on mid-range devices.
         Box(Modifier.fillMaxSize().padding(contentPadding)) {
             when (displayState) {
-                "Search" -> SearchScreen(
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    searchResults = searchResults,
-                    onResultsChange = { searchResults = it },
-                    completedSearchQuery = completedSearchQuery,
-                    onSearchCompleted = { completedSearchQuery = it },
-                    resultsListState = searchResultsListState,
-                    onWordClick = { wordBackStack = listOf(it) }
-                )
+                "Search", "Lists", "Settings" -> HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    // Only the visible page stays composed once the swipe settles.
+                    beyondBoundsPageCount = 0,
+                    key = { Screen.entries[it].name }
+                ) { page ->
+                    when (Screen.entries[page]) {
+                        Screen.Search -> SearchScreen(
+                            searchQuery = searchQuery,
+                            onSearchQueryChange = { searchQuery = it },
+                            searchResults = searchResults,
+                            onResultsChange = { searchResults = it },
+                            completedSearchQuery = completedSearchQuery,
+                            onSearchCompleted = { completedSearchQuery = it },
+                            resultsListState = searchResultsListState,
+                            onWordClick = { wordBackStack = listOf(it) }
+                        )
+                        Screen.Lists -> ListsScreen(
+                            cachedLists = cachedLists,
+                            listState = listsLazyListState,
+                            onListsChanged = { cachedLists = it },
+                            onPracticeListClick = {
+                                Diagnostics.mark("practiceTap:$it")
+                                practiceListId = it
+                            },
+                            onListContentsClick = {
+                                Diagnostics.mark("listTap:$it")
+                                Diagnostics.openSequence(it)
+                                selectedListItems = emptySet()
+                                listContentsName = cachedLists?.firstOrNull { list -> list.listId == it }?.name
+                                listContentsItems = null
+                                listContentsListState = LazyListState()
+                                listContentsId = it
+                            }
+                        )
+                        Screen.Settings -> SettingsScreen()
+                    }
+                }
                 "WordPage" -> WordPage(
                     word = currentWord.orEmpty(),
                     onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
@@ -257,30 +307,23 @@ fun HanziWritingApp() {
                     wordToPractice = practiceCharacter,
                     onBackClick = { practiceCharacter = null }
                 )
-                "Lists" -> ListsScreen(
-                    cachedLists = cachedLists,
-                    listState = listsLazyListState,
-                    onListsChanged = { cachedLists = it },
-                    onPracticeListClick = {
-                        Diagnostics.mark("practiceTap:$it")
-                        practiceListId = it
-                    },
-                    onListContentsClick = {
-                        Diagnostics.mark("listTap:$it")
-                        Diagnostics.openSequence(it)
-                        selectedListItems = emptySet()
-                        listContentsId = it
-                    }
-                )
                 "ListContents" -> {
                     val activeListId = listContentsId
                     if (activeListId != null) {
                         ListContentsScreen(
                             listId = activeListId,
+                            listState = listContentsListState,
+                            cachedName = listContentsName,
+                            cachedItems = listContentsItems,
+                            onItemsLoaded = { name, items ->
+                                listContentsName = name
+                                listContentsItems = items
+                            },
                             selectedItems = selectedListItems,
                             onSelectionChange = { selectedListItems = it },
                             onBackClick = {
                                 listContentsId = null
+                                listContentsItems = null
                                 selectedListItems = emptySet()
                             },
                             onWordClick = { item -> wordBackStack = listOf(item) },
@@ -309,17 +352,7 @@ fun HanziWritingApp() {
                         Spacer(Modifier.fillMaxSize())
                     }
                 }
-                "Settings" -> SettingsScreen()
-                else -> SearchScreen(
-                    searchQuery = searchQuery,
-                    onSearchQueryChange = { searchQuery = it },
-                    searchResults = searchResults,
-                    onResultsChange = { searchResults = it },
-                    completedSearchQuery = completedSearchQuery,
-                    onSearchCompleted = { completedSearchQuery = it },
-                    resultsListState = searchResultsListState,
-                    onWordClick = { wordBackStack = listOf(it) }
-                )
+                else -> Spacer(Modifier.fillMaxSize())
             }
         }
     }

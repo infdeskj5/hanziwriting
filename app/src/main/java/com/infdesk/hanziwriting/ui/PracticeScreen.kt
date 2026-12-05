@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.infdesk.hanziwriting.data.AppDatabase
 import com.infdesk.hanziwriting.utils.DebugLog
@@ -88,9 +89,30 @@ fun PracticeScreen(
             Spacer(modifier = Modifier.width(48.dp))
         }
         if (currentChar == null || currentChar.charData == null) {
-            // Hold the page layout steady; only the first-run database initializer has a progress screen.
-            Spacer(modifier = Modifier.weight(1f))
+            if (viewModel.isAllComplete && viewModel.loadFinished) {
+                // Every requested character was skipped (no stroke data), or the
+                // request was empty. Never leave the user on a blank page.
+                PracticeUnavailable(
+                    skipped = viewModel.skippedCharacters,
+                    onBackClick = onBackClick,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                // Hold the page layout steady while the first character loads.
+                Spacer(modifier = Modifier.weight(1f))
+            }
             return
+        }
+        if (viewModel.skippedCharacters.isNotEmpty()) {
+            Text(
+                "Skipped (no stroke data): " + viewModel.skippedCharacters.joinToString(" "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center
+            )
         }
         val data = currentChar.charData!!
         Box(
@@ -320,6 +342,43 @@ fun PracticeScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PracticeUnavailable(
+    skipped: List<String>,
+    onBackClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Bottom
+    ) {
+        Text(
+            "Nothing to practise here",
+            style = MaterialTheme.typography.titleLarge
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            if (skipped.isEmpty()) {
+                "There are no characters to write."
+            } else {
+                "No stroke data is available for: " + skipped.joinToString(" ")
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(
+            onClick = onBackClick,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = MaterialTheme.shapes.large
+        ) {
+            Text("Go back", style = MaterialTheme.typography.titleMedium)
         }
     }
 }
