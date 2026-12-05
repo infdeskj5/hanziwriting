@@ -1,0 +1,67 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Single-module Android app (`:app`, package `com.infdesk.hanziwriting`) for practicing Chinese character writing. Kotlin 1.9.22 + Jetpack Compose (Material 3) + Room (via KSP), JDK 17, minSdk 26 / targetSdk 34. There are currently no unit or instrumentation tests in the repo.
+
+## Build commands
+
+```bash
+./gradlew assembleDebug          # debug APK
+./gradlew assembleBench          # non-debuggable "bench" APK (use for ANY performance measurement)
+./gradlew assembleDebug assembleBench   # what CI runs
+```
+
+- `bench` is a release-derived, non-debuggable build type signed with the debug key. Debuggable builds get much less ART optimisation, so Compose timings from debug builds are not meaningful.
+- `app/debug.keystore` is committed on purpose: all builds (debug and bench, CI and local) share one signing key so APKs install as in-place updates and keep the user's database, lists and compiled code. Do not delete or regenerate it.
+- `BuildConfig.BUILD_ID` is the first 7 chars of `GITHUB_SHA` (or `local`), so exported diagnostic reports show which commit is running.
+
+## Data pipeline (important)
+
+The app's data is mostly generated at build time, not at runtime:
+
+1. CI (`.github/workflows/android.yml`, manual `workflow_dispatch` only) downloads MakeMeAHanzi `graphics.txt`, the HSK 3.0 JSON, and TOCFL vocabulary (LinZi JSON, falling back to the ivankra CSV) into `app/src/main/assets/`. `cedict_ts.u8` and `dictionary.txt` are committed.
+2. `scripts/build_prebuilt_db.py` (standard library only) builds two SQLite files:
+   - `hanzi_database_prebuilt.db`: the full Room DB, loaded with `createFromAsset`
+   - `hanzi_vocabulary_metadata.db`: curriculum tables only, used to upgrade older installs
+3. CI then deletes the raw source assets so only the prebuilt DBs ship in the APK, and copies `scripts/DATA_ATTRIBUTION.txt` into assets.
+
+Run it locally from the repo root (download the same source files first):
+```bash
+python scripts/build_prebuilt_db.py --assets-dir app/src/main/assets \
+  --output app/src/main/assets/hanzi_database_prebuilt.db \
+  --metadata-output app/src/main/assets/hanzi_vocabulary_metadata.db
+# add --validate-only to check the existing output
+```
+
+**The schema is defined in two places:** the Room entities/`AppDatabase` (`data/`) and `MAIN_SCHEMA` in the Python script. They must match exactly, including Room's default index names, or Room schema validation fails. The script writes `PRAGMA user_version` (`ROOM_DATABASE_VERSION`, currently 3), and Room then migrates the copied asset up to `AppDatabase`'s version (currently 4) with the `MIGRATION_*` objects. When you change the schema, update the entities, add a Room migration, update the script's schema/version, and change the CI cache key (`hanzi-room-db-vN`) if the inputs or hashed files do not change.
+
+`AppDatabase` uses `fallbackToDestructiveMigration()`, so a missing migration silently wipes user lists. Always add one.
+
+### Startup initialization
+
+`MainActivity` asks `DatabaseInitializer.needsInitialization()` (SharedPreferences `hanzi_init` / `init_version` compared with `CURRENT_INIT_VERSION`) before the first frame. Init then takes one of three paths:
+- prebuilt DB present: check row counts only
+- prebuilt DB missing (local builds without the pipeline): `AssetParser` slowly parses `dictionary.txt`/`graphics.txt` on the device as a development fallback
+- curriculum tables empty (an upgraded install): `ATTACH` the metadata DB and copy it with SQL
+
+Bump `CURRENT_INIT_VERSION` when existing installs must run init again.
+
+## Architecture
+
+- `data/`: Room entities (`HanziCharacter`, `HanziGraphics` with raw MakeMeAHanzi JSON, `PracticeList`/`ListItem`, `HanziWordForm` for simplified↔traditional, `VocabularyEntry` for HSK/TOCFL levels, and `StudyListBinding` linking a curriculum level to an auto-created list). There is one `HanziDao`.
+- `ui/`: all Compose screens. Navigation does **not** use Navigation-Compose. `HanziWritingApp()` in `MainScreen.kt` keeps routing in `remember` state (`currentScreen`, `wordBackStack`, `practiceCharacter`, `practiceListId`, `listContentsId`, `customPracticeItems`) and derives a `displayState` from it. Search and Lists state is hoisted there so it survives drill-down. The list display order is kept separately in SharedPreferences (`hanzi_list_order`).
+- Practice flow: `PracticeViewModel` runs a per-character sequence of `PracticePhase`s. Stroke drawing is in `HanziCanvas`/`AnimationCanvas`, and `utils/StrokeEvaluator` matches strokes. Success counts are stored in `ProgressStore` (SharedPreferences).
+- `utils/`: `IdsParser` (character decomposition), `PinyinUtils`, `HanziTransform`, plus the diagnostics stack.
+- Note: `ui/AppState.kt` and `ui/ProgressStore.kt` declare `package com.infdesk.hanziwriting.utils` even though they live in `ui/`. Import them from `utils`.
+
+## Diagnostics
+
+Performance and bug investigation relies on on-device logs, not adb:
+- `DebugLog` writes to logcat and to `filesDir/debug_log.txt` (truncated after 512 KB). Settings shares the log through a `FileProvider`.
+- `Diagnostics` is measurement-only instrumentation (marks, list-open sequences, DB report, StrictMode, animation counts) and must not change app behaviour.
+- `CrashHandler` captures uncaught exceptions.
+
+Test builds are installed from the CI run's artifacts (`hanzi-bench-apk`, `hanzi-debug-apk`), often on a phone.
