@@ -218,7 +218,23 @@ fun WordPage(
                                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy pinyin")
                                     }
                                 }
-                                HskLevelChips(hskLevels, modifier = Modifier.padding(top = 8.dp))
+                                if (hskLevels.isNotEmpty()) {
+                                    // Same layout as the word and pinyin rows above: a
+                                    // centred area plus a 48dp slot for their copy
+                                    // button, so all three share one centre line.
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.weight(1f),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            HskLevelChips(hskLevels)
+                                        }
+                                        Spacer(modifier = Modifier.width(48.dp))
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
