@@ -37,6 +37,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.zIndex
 import com.infdesk.hanziwriting.data.AppDatabase
 import com.infdesk.hanziwriting.data.PracticeList
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -64,17 +65,26 @@ fun ListsScreen(
     var showCreateListDialog by remember { mutableStateOf(false) }
     var newListName by remember { mutableStateOf("") }
     var isCreating by remember { mutableStateOf(false) }
+    // Drag-to-reorder state. While a drag is active the screen renders its own
+    // private order (dragOrder) and ignores cachedLists, so a database refresh
+    // arriving mid-drag can never reorder cards under the finger. The order is
+    // committed once, when the finger lifts.
     var draggingListId by remember { mutableStateOf<Int?>(null) }
-    var draggedOffsetY by remember { mutableFloatStateOf(0f) }
-    // An immediate visual-order snapshot prevents rapid pointer events from reading
-    // a stale Compose list while the reordered cards are still animating.
-    var dragVisualOrder by remember { mutableStateOf<List<PracticeList>>(emptyList()) }
+    var dragOrder by remember { mutableStateOf<List<PracticeList>?>(null) } // top-to-bottom
+    // Card top (viewport coordinates) at drag start, plus the finger's travel.
+    // The card is drawn at dragStartTop + dragDelta wherever its slot is laid
+    // out, so no offset "compensation" is needed when slots change.
+    var dragStartTop by remember { mutableFloatStateOf(0f) }
+    var dragDelta by remember { mutableFloatStateOf(0f) }
+    var releasingListId by remember { mutableStateOf<Int?>(null) }
+    var releaseOffset by remember { mutableFloatStateOf(0f) }
+    var releaseJob by remember { mutableStateOf<Job?>(null) }
     var listPendingDeletion by remember { mutableStateOf<PracticeList?>(null) }
     var isDeleting by remember { mutableStateOf(false) }
     // Canonical storage order: index 0 is the physical bottom item.
     val bottomToTopLists = cachedLists.orEmpty()
     // A normal LazyColumn renders top-to-bottom, so reverse only the presentation copy.
-    val visualLists = bottomToTopLists.asReversed()
+    val visualLists = dragOrder ?: bottomToTopLists.asReversed()
     val latestBottomToTop = rememberUpdatedState(bottomToTopLists)
 
     fun saveOrder(orderBottomToTop: List<PracticeList>) {
@@ -113,20 +123,90 @@ fun ListsScreen(
         }
     }
 
-    // The target is an absolute visual index, not just the adjacent row. If a
-    // fast drag crosses several cards between pointer events, jump directly to
-    // the furthest crossed card instead of silently stopping after one swap.
-    // During the drag only in-memory order is updated; SharedPreferences is
-    // written once when the drag ends (onDragEnd/onDragCancel).
-    val moveListVisually = rememberUpdatedState<(Int, Int) -> Unit> { listId, targetVisualIndex ->
-        val visual = (dragVisualOrder.ifEmpty { latestBottomToTop.value.asReversed() }).toMutableList()
-        val from = visual.indexOfFirst { it.listId == listId }
-        val to = targetVisualIndex.coerceIn(0, visual.lastIndex)
-        if (from >= 0 && to in visual.indices && from != to) {
-            val moved = visual.removeAt(from)
-            visual.add(to, moved)
-            dragVisualOrder = visual
-            onListsChanged(visual.asReversed())
+    fun currentOffsetOf(listId: Int): Int? =
+        listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == listId }?.offset
+
+    fun startDrag(listId: Int) {
+        val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == listId } ?: return
+        releaseJob?.cancel()
+        releaseJob = null
+        releasingListId = null
+        releaseOffset = 0f
+        dragOrder = latestBottomToTop.value.asReversed()
+        dragStartTop = info.offset.toFloat()
+        dragDelta = 0f
+        draggingListId = listId
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun dragBy(listId: Int, deltaY: Float) {
+        if (draggingListId != listId) return
+        val layout = listState.layoutInfo
+        val active = layout.visibleItemsInfo.firstOrNull { it.key == listId } ?: return
+        // Keep the whole card inside the list viewport.
+        val minTop = layout.viewportStartOffset.toFloat()
+        val maxTop = maxOf(minTop, (layout.viewportEndOffset - active.size).toFloat())
+        dragDelta = (dragStartTop + dragDelta + deltaY).coerceIn(minTop, maxTop) - dragStartTop
+        val order = dragOrder ?: return
+        val currentIndex = order.indexOfFirst { it.listId == listId }
+        if (currentIndex < 0) return
+        // The new slot is decided only by how many other visible cards have their
+        // centre above the dragged card's centre. This is stable: the other cards
+        // only ever move away from the dragged card, so it cannot flip back and
+        // forth even while the layout is a frame behind.
+        val others = layout.visibleItemsInfo
+            .filter { it.key != listId }
+            .sortedBy { it.index }
+        if (others.isEmpty()) return
+        val othersOrder = order.filterNot { it.listId == listId }
+        val firstVisibleOther = othersOrder.indexOfFirst { it.listId == others.first().key }
+        if (firstVisibleOther < 0) return
+        val draggedCenter = dragStartTop + dragDelta + active.size / 2f
+        val above = others.count { it.offset + it.size / 2f < draggedCenter }
+        val targetIndex = (firstVisibleOther + above).coerceIn(0, othersOrder.size)
+        if (targetIndex != currentIndex) {
+            dragOrder = othersOrder.toMutableList().apply { add(targetIndex, order[currentIndex]) }
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+
+    fun endDrag(listId: Int) {
+        if (draggingListId != listId) return
+        val order = dragOrder
+        val slotOffset = currentOffsetOf(listId)
+        val startTranslation = if (slotOffset != null) dragStartTop + dragDelta - slotOffset else 0f
+        if (order != null) {
+            // Commit once. Merge with the current lists in case one was added or
+            // removed while the finger was down (new lists go on top).
+            val latest = latestBottomToTop.value
+            val latestById = latest.associateBy { it.listId }
+            val ordered = order.mapNotNull { latestById[it.listId] }
+            val orderedIds = ordered.map { it.listId }.toSet()
+            val additions = latest.asReversed().filterNot { it.listId in orderedIds }
+            saveOrder((additions + ordered).asReversed())
+        }
+        // Clear the drag in the same snapshot as the commit: no stale frame.
+        dragOrder = null
+        draggingListId = null
+        dragDelta = 0f
+        releasingListId = listId
+        releaseOffset = startTranslation
+        releaseJob = scope.launch {
+            try {
+                Animatable(startTranslation).animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) { releaseOffset = value }
+            } finally {
+                // Always settle, even if the animation is cancelled.
+                if (releasingListId == listId) {
+                    releasingListId = null
+                    releaseOffset = 0f
+                }
+            }
         }
     }
 
@@ -184,29 +264,39 @@ fun ListsScreen(
                 ) {
                     items(visualLists, key = { it.listId }) { list ->
                         val isDragging = draggingListId == list.listId
+                        val isMovingByHand = isDragging || releasingListId == list.listId
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(
-                                    if (isDragging) Modifier else Modifier.animateItemPlacement(
+                                    // The hand-moved card follows the finger itself;
+                                    // only its neighbours animate into new slots.
+                                    if (isMovingByHand) Modifier else Modifier.animateItemPlacement(
                                         animationSpec = spring(
                                             dampingRatio = Spring.DampingRatioNoBouncy,
                                             stiffness = Spring.StiffnessLow
                                         )
                                     )
                                 )
-                                .clickable { onListContentsClick(list.listId) }
+                                .clickable(enabled = draggingListId == null) {
+                                    onListContentsClick(list.listId)
+                                }
                                 .graphicsLayer {
-                                    // Keep the dragged card visually lifted while pointer
-                                    // movement updates only this graphics layer.
+                                    // Reads layout and drag state here, in the draw
+                                    // phase, so finger movement only redraws this layer.
+                                    translationY = when (list.listId) {
+                                        draggingListId -> currentOffsetOf(list.listId)
+                                            ?.let { dragStartTop + dragDelta - it } ?: 0f
+                                        releasingListId -> releaseOffset
+                                        else -> 0f
+                                    }
                                     val active = draggingListId == list.listId
-                                    translationY = if (active) draggedOffsetY else 0f
                                     scaleX = if (active) 1.025f else 1f
                                     scaleY = if (active) 1.025f else 1f
                                     shadowElevation = if (active) 18.dp.toPx() else 1.dp.toPx()
                                 }
                                 // Keep the lifted card above its animated neighbours.
-                                .zIndex(if (isDragging) 10f else 0f)
+                                .zIndex(if (isMovingByHand) 10f else 0f)
                                 .then(
                                     if (isDragging) Modifier.border(
                                         width = 1.dp,
@@ -234,81 +324,13 @@ fun ListsScreen(
                                         .size(width = 42.dp, height = 48.dp)
                                         .pointerInput(list.listId) {
                                             detectDragGesturesAfterLongPress(
-                                                onDragStart = {
-                                                    draggedOffsetY = 0f
-                                                    dragVisualOrder = latestBottomToTop.value.asReversed()
-                                                    draggingListId = list.listId
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                },
+                                                onDragStart = { startDrag(list.listId) },
                                                 onDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    draggedOffsetY += dragAmount.y
-                                                    val direction = when {
-                                                        dragAmount.y < 0f -> -1
-                                                        dragAmount.y > 0f -> 1
-                                                        else -> 0
-                                                    }
-                                                    if (direction != 0) {
-                                                        val visible = listState.layoutInfo.visibleItemsInfo
-                                                        val activeInfo = visible.firstOrNull { it.key == list.listId }
-                                                        if (activeInfo != null) {
-                                                            val draggedCenter =
-                                                                activeInfo.offset + activeInfo.size / 2f + draggedOffsetY
-                                                            // Compare against every visible neighbour, not only the
-                                                            // immediate one. This handles large pointer deltas and
-                                                            // avoids relying on an animated row's old adjacent slot.
-                                                            val crossed = visible.filter { candidate ->
-                                                                candidate.key != list.listId && when {
-                                                                    direction < 0 -> candidate.index < activeInfo.index &&
-                                                                        draggedCenter < candidate.offset + candidate.size / 2f
-                                                                    else -> candidate.index > activeInfo.index &&
-                                                                        draggedCenter > candidate.offset + candidate.size / 2f
-                                                                }
-                                                            }
-                                                            val targetInfo = if (direction < 0) {
-                                                                crossed.minByOrNull { it.index }
-                                                            } else {
-                                                                crossed.maxByOrNull { it.index }
-                                                            }
-                                                            if (targetInfo != null) {
-                                                                moveListVisually.value(list.listId, targetInfo.index)
-                                                                // The active card's layout slot jumps to the target
-                                                                // immediately; compensate so it stays under the finger.
-                                                                draggedOffsetY += activeInfo.offset - targetInfo.offset
-                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            }
-                                                        }
-                                                    }
+                                                    dragBy(list.listId, dragAmount.y)
                                                 },
-                                                onDragEnd = {
-                                                    // Persist once per drag, not per pointer event.
-                                                    saveOrder(latestBottomToTop.value)
-                                                    val startOffset = draggedOffsetY
-                                                    scope.launch {
-                                                        val release = Animatable(startOffset)
-                                                        release.animateTo(
-                                                            targetValue = 0f,
-                                                            animationSpec = spring(
-                                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                                stiffness = Spring.StiffnessMediumLow
-                                                            )
-                                                        ) { draggedOffsetY = value }
-                                                        draggingListId = null
-                                                        draggedOffsetY = 0f
-                                                        dragVisualOrder = emptyList()
-                                                    }
-                                                },
-                                                onDragCancel = {
-                                                    saveOrder(latestBottomToTop.value)
-                                                    val startOffset = draggedOffsetY
-                                                    scope.launch {
-                                                        val release = Animatable(startOffset)
-                                                        release.animateTo(0f, spring()) { draggedOffsetY = value }
-                                                        draggingListId = null
-                                                        draggedOffsetY = 0f
-                                                        dragVisualOrder = emptyList()
-                                                    }
-                                                }
+                                                onDragEnd = { endDrag(list.listId) },
+                                                onDragCancel = { endDrag(list.listId) }
                                             )
                                         },
                                     shape = RoundedCornerShape(15.dp),

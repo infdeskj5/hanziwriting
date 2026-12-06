@@ -128,6 +128,14 @@ fun HanziWritingApp() {
         } else saved + additions
     }
 
+    // Reload the small list table. Called when Lists becomes visible and right
+    // after Settings creates, imports or removes lists, so an adjacent Lists page
+    // revealed by a swipe never shows the old set for a frame.
+    suspend fun reloadLists() {
+        runCatching { listDao.getAllLists() }
+            .onSuccess { cachedLists = applySavedListOrder(it) }
+    }
+
     LaunchedEffect(Unit) {
         Diagnostics.start(context)
         runCatching {
@@ -178,10 +186,7 @@ fun HanziWritingApp() {
         // Any route can create a list (Add to List dialogs, Settings), so refresh
         // the small list table whenever Lists becomes visible. Unchanged data is
         // structurally equal, so it causes no recomposition or scroll change.
-        if (displayState == "Lists") {
-            runCatching { listDao.getAllLists() }
-                .onSuccess { cachedLists = applySavedListOrder(it) }
-        }
+        if (displayState == "Lists") reloadLists()
     }
     val isTopLevel = displayState == "Search" || displayState == "Lists" || displayState == "Settings"
     // Back from Lists or Settings returns to Search instead of leaving the app.
@@ -293,7 +298,9 @@ fun HanziWritingApp() {
                                 listContentsId = it
                             }
                         )
-                        Screen.Settings -> SettingsScreen()
+                        Screen.Settings -> SettingsScreen(
+                            onListsChanged = { scope.launch { reloadLists() } }
+                        )
                     }
                 }
                 "WordPage" -> WordPage(

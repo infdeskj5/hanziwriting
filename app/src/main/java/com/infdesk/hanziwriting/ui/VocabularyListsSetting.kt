@@ -44,7 +44,7 @@ private val TOCFL_LEVELS = listOf("N1", "N2", "1", "2", "3", "4", "5")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun VocabularyListsSetting(dao: HanziDao) {
+fun VocabularyListsSetting(dao: HanziDao, onListsChanged: () -> Unit = {}) {
     val context = LocalContext.current
     val database = remember { AppDatabase.getDatabase(context) }
     val scope = rememberCoroutineScope()
@@ -228,6 +228,8 @@ fun VocabularyListsSetting(dao: HanziDao) {
                                 error = failure.localizedMessage ?: "Couldn't update the selected levels."
                             } finally {
                                 isSaving = false
+                                // Lists were created or removed (possibly partially).
+                                onListsChanged()
                             }
                         }
                     }

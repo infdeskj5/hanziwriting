@@ -39,8 +39,10 @@ import java.util.Locale
 
 private const val LIST_BACKUP_VERSION = 1
 
+/** [onListsChanged] lets the app reload My Lists right away, so the Lists page
+ * is already up to date when the user swipes to it. */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(onListsChanged: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = remember { AppDatabase.getDatabase(context).hanziDao() }
@@ -196,6 +198,8 @@ fun SettingsScreen() {
                     statusMessage = "Import failed: ${error.localizedMessage ?: "Invalid backup file"}"
                 } finally {
                     isBusy = false
+                    // Also after a partial failure: some lists may exist already.
+                    onListsChanged()
                 }
             }
         }
@@ -237,7 +241,7 @@ fun SettingsScreen() {
                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
             )
         }
-        VocabularyListsSetting(dao = dao)
+        VocabularyListsSetting(dao = dao, onListsChanged = onListsChanged)
         Text(
             "HSK 3.0 data by Gushi · TOCFL data by LinZi · CC BY-SA 4.0",
             style = MaterialTheme.typography.labelSmall,

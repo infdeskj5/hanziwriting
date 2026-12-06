@@ -100,7 +100,26 @@ fun WordPage(
         alternateSectionTitle = if (isTraditionalInput) "Simplified Chinese" else "Traditional Chinese"
         // CC-CEDICT is keyed by Simplified form. Traditional input is resolved via
         // the prebuilt form-pair table, but the form the user opened remains visible.
-        val loadedCharacter = dao.getCharacterExact(canonicalWord) ?: dao.getCharacterExact(word)
+        // MakeMeAHanzi has its own rows for traditional glyphs (這 is ⿺辶言, while
+        // 这 is ⿺辶文). Structure therefore always comes from the exact form that
+        // was opened. Pinyin/definition prefer the CC-CEDICT simplified row and
+        // fall back to the exact row's own data.
+        val exactRow = dao.getCharacterExact(word)
+        val canonicalRow = if (canonicalWord != word) dao.getCharacterExact(canonicalWord) else null
+        val loadedCharacter = when {
+            exactRow == null -> canonicalRow?.copy(
+                // Never show the simplified form's structure for a traditional glyph.
+                radical = "", decomposition = "", matchesJson = ""
+            )
+            canonicalRow == null -> exactRow
+            else -> exactRow.copy(
+                pinyin = canonicalRow.pinyin.ifBlank { exactRow.pinyin },
+                definition = canonicalRow.definition.ifBlank { exactRow.definition }
+            )
+        }?.let { row ->
+            // MakeMeAHanzi-only rows have no CC-CEDICT definition.
+            if (row.definition.isBlank()) row.copy(definition = row.mmaDefinition) else row
+        }
         charData = loadedCharacter
         // Ideographic Description Characters U+2FF0..U+2FFB, written as escapes so
         // copy/paste pipelines can never turn them into empty character literals.
