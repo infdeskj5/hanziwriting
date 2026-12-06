@@ -188,13 +188,17 @@ fun StrokeRulesCarousel(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Top-aligned text with fixed line slots (minLines == maxLines), so
+                // the title, description and note start at the same position on
+                // every card instead of re-centring around each rule's text length.
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.Top)
                 ) {
                     Text(
                         rule.title,
                         style = MaterialTheme.typography.titleLarge,
+                        minLines = 2,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -202,6 +206,7 @@ fun StrokeRulesCarousel(modifier: Modifier = Modifier) {
                         rule.description,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        minLines = 4,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )

@@ -19,10 +19,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.infdesk.hanziwriting.data.AppDatabase
@@ -193,51 +191,52 @@ fun HanziWritingApp() {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            // Keep the Scaffold bottom-bar slot at a constant measured height.
-            // Child screens hide the navigation bar visually, but do not remove it:
-            // this prevents the Lists content from shifting when opening/closing
-            // List Contents.
-            val showBottomNavigation =
-                displayState == "Search" || displayState == "Lists" || displayState == "Settings"
-            NavigationBar(
-                modifier = Modifier
-                    .alpha(if (showBottomNavigation) 1f else 0f)
-                    .then(
-                        if (showBottomNavigation) Modifier
-                        else Modifier.clearAndSetSemantics { }
-                    ),
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 0.dp
-            ) {
-                Screen.entries.forEachIndexed { index, screen ->
-                    NavigationBarItem(
-                        icon = { Icon(screen.icon, contentDescription = screen.title) },
-                        label = { Text(screen.title) },
-                        selected = pagerState.targetPage == index,
-                        enabled = showBottomNavigation,
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            selectedTextColor = MaterialTheme.colorScheme.primary
-                        ),
-                        onClick = {
-                            scope.launch { pagerState.animateScrollToPage(index) }
-                            wordBackStack = emptyList()
-                            practiceCharacter = null
-                            practiceListId = null
-                            listContentsId = null
-                            selectedListItems = emptySet()
-                            customPracticeItems = null
-                        }
+            // Render the bar only on the three top-level tabs. It used to stay in
+            // place on child pages with alpha 0, but an invisible NavigationBar
+            // still absorbs touches, which swallowed taps on bottom buttons such
+            // as Word Details "Practice" and the practice "Done" button. Child
+            // pages never use the Scaffold's bottom padding, so removing the bar
+            // does not move any content.
+            if (isTopLevel) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 0.dp
+                ) {
+                    // Material 3 1.2's colors(...) overload leaves every colour not
+                    // passed as Unspecified (rendered black), so set all of them.
+                    val itemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                        disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                     )
+                    Screen.entries.forEachIndexed { index, screen ->
+                        NavigationBarItem(
+                            icon = { Icon(screen.icon, contentDescription = screen.title) },
+                            label = { Text(screen.title) },
+                            selected = pagerState.targetPage == index,
+                            colors = itemColors,
+                            onClick = {
+                                scope.launch { pagerState.animateScrollToPage(index) }
+                                wordBackStack = emptyList()
+                                practiceCharacter = null
+                                practiceListId = null
+                                listContentsId = null
+                                selectedListItems = emptySet()
+                                customPracticeItems = null
+                            }
+                        )
+                    }
                 }
             }
         }
     ) { paddingValues ->
-        // The bottom bar keeps a constant measured height on every route so Lists
-        // never shifts when navigating to/from List Contents. Its content inset is
-        // applied only to the three top-level tabs; child pages use the full height.
+        // The bottom bar's inset applies only to the three top-level tabs; child
+        // pages use the full height above the system navigation area.
         val mainTabContent = isTopLevel
         val layoutDirection = LocalLayoutDirection.current
         val contentPadding = PaddingValues(
@@ -247,8 +246,8 @@ fun HanziWritingApp() {
             bottom = if (mainTabContent) {
                 paddingValues.calculateBottomPadding()
             } else {
-                // The app NavigationBar is invisible on child pages, but the
-                // Android system navigation area must still remain unobstructed.
+                // No app NavigationBar on child pages, but the Android system
+                // navigation area must still remain unobstructed.
                 WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             }
         )
