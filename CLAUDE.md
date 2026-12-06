@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Single-module Android app (`:app`, package `com.infdesk.hanziwriting`) for practicing Chinese character writing. Kotlin 1.9.22 + Jetpack Compose (Material 3) + Room (via KSP), JDK 17, minSdk 26 / targetSdk 34. There are currently no unit or instrumentation tests in the repo.
+Single-module Android app (`:app`, package `com.infdesk.hanziwriting`) for practicing Chinese character writing. Kotlin 1.9.22 + Jetpack Compose (Material 3) + Room (via KSP), JDK 17, minSdk 26 / targetSdk 34. The only tests are JVM unit tests in `app/src/test` (`./gradlew testBenchUnitTest`). There are no instrumentation tests.
 
 ## Build commands
 
@@ -52,7 +52,7 @@ Bump `CURRENT_INIT_VERSION` when existing installs must run init again.
 
 - `data/`: Room entities (`HanziCharacter`, `HanziGraphics` with raw MakeMeAHanzi JSON, `PracticeList`/`ListItem`, `HanziWordForm` for simplified↔traditional, `VocabularyEntry` for HSK/TOCFL levels, and `StudyListBinding` linking a curriculum level to an auto-created list). There is one `HanziDao`.
 - `ui/`: all Compose screens. Navigation does **not** use Navigation-Compose. `HanziWritingApp()` in `MainScreen.kt` keeps routing in `remember` state (`wordBackStack`, `practiceCharacter`, `practiceListId`, `listContentsId`, `customPracticeItems`) and derives a `displayState` from it. The three top-level tabs are pages of a `HorizontalPager`, and its `pagerState` is the source of the current tab. Search, Lists and List Contents state (items, scroll position) is hoisted there so it survives drill-down. The list display order is kept separately in SharedPreferences (`hanzi_list_order`).
-- Practice flow: `PracticeViewModel` runs a per-character sequence of `PracticePhase`s. Stroke drawing is in `HanziCanvas`/`AnimationCanvas`, and `utils/StrokeEvaluator` matches strokes. Success counts are stored in `ProgressStore` (SharedPreferences).
+- Practice flow: `PracticeViewModel` runs a sequence of `PracticePhase` steps whose clues fade out: watch and trace, guided trace, trace, structure quiz, faint outline, recall with delayed hints, memory with no hints, and an end-of-session `REVIEW` in one-character-at-a-time mode. The step order is computed from sort keys at every move, so characters that finish loading or are skipped never corrupt the position. The structure quiz runs only when `isStructureQuizUsable` accepts the decomposition (no `？`, no `⿻`, exact parse, every component owns a stroke). Both practice settings default to on (`PracticePreferences.*_DEFAULT`). Stroke drawing is in `HanziCanvas`/`AnimationCanvas`, and `utils/StrokeEvaluator` matches strokes. Success counts are stored in `ProgressStore` (SharedPreferences).
 - `utils/`: `IdsParser` (character decomposition), `PinyinUtils`, `HanziTransform`, plus the diagnostics stack.
 - Note: `ui/AppState.kt` and `ui/ProgressStore.kt` declare `package com.infdesk.hanziwriting.utils` even though they live in `ui/`. Import them from `utils`.
 

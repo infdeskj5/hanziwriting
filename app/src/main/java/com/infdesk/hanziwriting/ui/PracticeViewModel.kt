@@ -30,12 +30,34 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class PracticePhase {
-    ANIMATION,
-    TRACE_WITH_TEMPLATE,
-    STRUCTURE_QUIZ,
-    TRACE_BLIND_TEMPLATE,
-    MEMORY_DRAW
+/**
+ * The learning steps, easiest first. Each step removes a clue: a worked
+ * example, then guided tracing, then fading templates, then retrieval from
+ * memory (meaning and sound only). The final step has no clue at all.
+ *
+ * [templateAlpha]: opacity of the full character outline (0 = hidden).
+ * [highlightNext]: the next stroke is always highlighted with a start dot.
+ * [hintAfterMistakes]: after this many wrong attempts at one stroke, highlight
+ *   it (0 = never).
+ */
+enum class PracticePhase(
+    val title: String,
+    val templateAlpha: Float,
+    val highlightNext: Boolean,
+    val hintAfterMistakes: Int
+) {
+    WATCH_AND_TRACE("Watch, then trace each stroke", 0.25f, true, 0),
+    GUIDED_TRACE("Trace the highlighted stroke", 0.25f, true, 0),
+    TRACE("Trace in stroke order", 0.25f, false, 2),
+    STRUCTURE_QUIZ("Pick the components in writing order", 0f, false, 0),
+    FADED_OUTLINE("Write over the faint outline", 0.08f, false, 2),
+    RECALL_WITH_HINTS("Write from memory · a hint follows 2 misses", 0f, false, 2),
+    MEMORY_DRAW("Write from memory · no hints", 0f, false, 0),
+
+    /** Spaced retrieval of every character at the end of a one-at-a-time session. */
+    REVIEW("Review · write from memory", 0f, false, 0);
+
+    val isStrokePhase: Boolean get() = this != STRUCTURE_QUIZ
 }
 
 data class ComponentInfo(
@@ -52,46 +74,71 @@ data class CharacterProgress(
     val orderedComponents: List<ComponentInfo> = emptyList(),
     val idsRoot: IdsNode? = null,
     val leafRank: Map<Int, Int> = emptyMap(),
+    /** The decomposition is complete and drawable; see isStructureQuizUsable. */
+    val structureQuizAvailable: Boolean = false,
     /** True when the character has no dictionary row or no stroke graphics
      * (punctuation, Latin letters, rare glyphs). It has no phases and is skipped,
      * instead of leaving the practice screen blank or impossible to finish. */
     val unavailable: Boolean = false
 ) {
+    /** Steps for this character, excluding the end-of-session REVIEW. */
     fun getPhases(): List<PracticePhase> {
         if (unavailable) return emptyList()
-        val list = mutableListOf(
-            PracticePhase.ANIMATION,
-            PracticePhase.TRACE_WITH_TEMPLATE
-        )
-        if (orderedComponents.size > 1) {
-            list.add(PracticePhase.STRUCTURE_QUIZ)
+        return PracticePhase.entries.filter { phase ->
+            when (phase) {
+                PracticePhase.STRUCTURE_QUIZ -> structureQuizAvailable
+                PracticePhase.REVIEW -> false
+                else -> true
+            }
         }
-        list.add(PracticePhase.TRACE_BLIND_TEMPLATE)
-        list.add(PracticePhase.MEMORY_DRAW)
-        return list
     }
 }
 
+private val IDS_OPERATORS = setOf('⿰', '⿱', '⿲', '⿳', '⿴', '⿵', '⿶', '⿷', '⿸', '⿹', '⿺', '⿻')
+
+/**
+ * The structure quiz is only offered when it can be shown correctly:
+ * - no unknown component ('？'): MakeMeAHanzi writes e.g. 乎 as ⿻丿⿻？丷;
+ * - no overlay operator ⿻: overlapping parts cannot be drawn as separate boxes;
+ * - the IDS string parses exactly (every operator has all its operands);
+ * - at least two components, none of them the character itself;
+ * - every component owns at least one stroke, so "writing order" is defined.
+ */
+internal fun isStructureQuizUsable(
+    character: String,
+    decomposition: String,
+    leafCount: Int,
+    leavesWithStrokes: Int
+): Boolean {
+    val ids = decomposition.trim()
+    if (ids.isEmpty() || '？' in ids || '?' in ids || '⿻' in ids) return false
+    if (leafCount < 2 || leavesWithStrokes != leafCount) return false
+    // Exact parse: operators need 2 (or 3) operands; nothing may be left over.
+    var needed = 1
+    for (c in ids) {
+        if (needed <= 0) return false
+        needed -= 1
+        when (c) {
+            '⿲', '⿳' -> needed += 3
+            in IDS_OPERATORS -> needed += 2
+            else -> if (c.toString() == character || c.isWhitespace()) return false
+        }
+    }
+    return needed == 0
+}
+
+/** One step of a session: a character (index) and the phase practised on it. */
+private data class Step(val charIndex: Int, val phase: PracticePhase)
+
 class PracticeViewModel(
     private val database: AppDatabase,
-    private val practiceCharactersIndividually: Boolean = false
+    private val practiceCharactersIndividually: Boolean = true
 ) : ViewModel() {
     val characters = mutableStateListOf<CharacterProgress>()
-    val allPossiblePhases = listOf(
-        PracticePhase.ANIMATION,
-        PracticePhase.TRACE_WITH_TEMPLATE,
-        PracticePhase.STRUCTURE_QUIZ,
-        PracticePhase.TRACE_BLIND_TEMPLATE,
-        PracticePhase.MEMORY_DRAW
-    )
-    var currentGlobalPhaseIndex by mutableIntStateOf(0)
-        private set
     var currentCharIndex by mutableIntStateOf(0)
         private set
-    val currentGlobalPhase: PracticePhase
-        get() = allPossiblePhases[
-            currentGlobalPhaseIndex.coerceIn(0, allPossiblePhases.lastIndex)
-        ]
+    var currentPhase by mutableStateOf(PracticePhase.entries.first())
+        private set
     val currentChar: CharacterProgress?
         get() = characters.getOrNull(currentCharIndex)
     var isAllComplete by mutableStateOf(false)
@@ -102,6 +149,9 @@ class PracticeViewModel(
         private set
     var totalErrors by mutableIntStateOf(0)
         private set
+    /** Wrong attempts at the current stroke; drives the delayed hint. */
+    var mistakesOnStroke by mutableIntStateOf(0)
+        private set
     /** True once every requested character has been loaded or skipped. */
     var loadFinished by mutableStateOf(false)
         private set
@@ -111,6 +161,17 @@ class PracticeViewModel(
     val completedStrokes = mutableStateListOf<List<Offset>>()
     val selectedComponents = mutableStateListOf<String>()
     val usedOptionIds = mutableStateListOf<Int>()
+
+    /** Highlight the next stroke: always in guided steps, or after repeated misses. */
+    val highlightNextStroke: Boolean
+        get() = currentPhase.highlightNext ||
+            (currentPhase.hintAfterMistakes > 0 && mistakesOnStroke >= currentPhase.hintAfterMistakes)
+
+    /** 1-based position of the current step within the current character's steps. */
+    val stepNumber: Int
+        get() = currentChar?.getPhases()?.indexOf(currentPhase)?.plus(1) ?: 0
+    val stepCount: Int
+        get() = currentChar?.getPhases()?.size ?: 0
 
     private val gson = Gson()
     private var workerScope: CoroutineScope? = null
@@ -161,8 +222,8 @@ class PracticeViewModel(
         resetStrokeState()
         isAllComplete = false
         waitingForNext = false
-        currentGlobalPhaseIndex = 0
         currentCharIndex = 0
+        currentPhase = PracticePhase.entries.first()
         // Whitespace can never be practised; other non-Hanzi symbols are
         // skipped after lookup so the user can see what was left out.
         input.filterNot { it.isWhitespace() }
@@ -192,27 +253,24 @@ class PracticeViewModel(
                     if (loaded == null) {
                         characters[index] = CharacterProgress(character, unavailable = true)
                         if (character !in skippedCharacters) skippedCharacters.add(character)
-                        // The user may be waiting on this slot: move past it.
-                        if (firstReady && index == currentCharIndex && !waitingForNext) {
-                            alignCurrentPosition()
-                        }
                     } else {
                         characters[index] = loaded
                         if (!firstReady) {
                             firstReady = true
-                            currentCharIndex = index
-                            alignCurrentPosition()
                             DebugLog.d(
                                 "PracticeLoad",
                                 "first ready index=$index ms=${SystemClock.elapsedRealtime() - t0}"
                             )
                         }
                     }
+                    // The current step may have become invalid (its character
+                    // was skipped): move to the next valid one.
+                    if (index == currentCharIndex && !waitingForNext) alignCurrentPosition()
                     // Cooperate so a long list never monopolises the main thread.
                     if (index % 8 == 0) yield()
                 }
-                if (!waitingForNext) alignCurrentPosition()
                 loadFinished = true
+                if (!waitingForNext) alignCurrentPosition()
                 DebugLog.d(
                     "PracticeLoad",
                     "done chars=${characters.size} cached=${cache.size} " +
@@ -273,6 +331,15 @@ class PracticeViewModel(
                     orderedComponents.add(ComponentInfo(leaf.char, leaf.index, rank))
                     leafRank[leaf.index] = rank
                 }
+            val quizUsable = isStructureQuizUsable(
+                character = character,
+                decomposition = charData.decomposition,
+                leafCount = leaves.size,
+                leavesWithStrokes = firstAppearance.size
+            )
+            if (!quizUsable && leaves.size > 1) {
+                DebugLog.d("PracticeVM", "structure quiz skipped for $character: ${charData.decomposition}")
+            }
             CharacterProgress(
                 character = character,
                 charData = charData,
@@ -280,68 +347,90 @@ class PracticeViewModel(
                 strokes = strokes,
                 orderedComponents = orderedComponents,
                 idsRoot = idsRoot,
-                leafRank = leafRank
+                leafRank = leafRank,
+                structureQuizAvailable = quizUsable
             )
         }
     }
 
-    private fun alignCurrentPosition() {
-        if (characters.isEmpty()) {
-            isAllComplete = true
-            return
-        }
-        if (practiceCharactersIndividually) {
-            // Sequential mode: finish every available phase for this Hanzi before
-            // moving to the next one. Characters without a structure quiz simply
-            // skip that phase.
-            while (currentCharIndex < characters.size) {
-                val availablePhases = characters[currentCharIndex].getPhases()
-                val nextPhaseIndex = (currentGlobalPhaseIndex..allPossiblePhases.lastIndex)
-                    .firstOrNull { allPossiblePhases[it] in availablePhases }
-                if (nextPhaseIndex != null) {
-                    currentGlobalPhaseIndex = nextPhaseIndex
-                    return
+    // ---- Step order ---------------------------------------------------------
+    //
+    // A step's position is a sort key, so the order is recomputed from the
+    // current character data at every move. Characters finishing loading (a
+    // structure quiz appearing) or being skipped never corrupt the position.
+    //
+    // One at a time: every step of character 1, then character 2, ..., then a
+    //   REVIEW of each character (when there is more than one).
+    // Interleaved: step 1 for every character, then step 2 for every one, ...
+
+    private fun sortKey(step: Step): Long = if (practiceCharactersIndividually) {
+        if (step.phase == PracticePhase.REVIEW) (1L shl 40) + step.charIndex
+        else step.charIndex.toLong() * 16 + step.phase.ordinal
+    } else {
+        (step.phase.ordinal.toLong() shl 32) + step.charIndex
+    }
+
+    /** A review round only makes sense with at least two practicable characters. */
+    private fun reviewEnabled(): Boolean =
+        practiceCharactersIndividually &&
+            characters.asSequence().filter { !it.unavailable }.take(2).count() > 1
+
+    private fun isValid(step: Step, reviewEnabled: Boolean = reviewEnabled()): Boolean {
+        val cp = characters.getOrNull(step.charIndex) ?: return false
+        if (step.phase == PracticePhase.REVIEW) return reviewEnabled && !cp.unavailable
+        return step.phase in cp.getPhases()
+    }
+
+    private fun allSteps(): Sequence<Step> {
+        val review = reviewEnabled()
+        return sequence {
+            if (practiceCharactersIndividually) {
+                for (i in characters.indices) {
+                    for (phase in characters[i].getPhases()) yield(Step(i, phase))
                 }
-                currentCharIndex++
-                currentGlobalPhaseIndex = 0
+                for (i in characters.indices) yield(Step(i, PracticePhase.REVIEW))
+            } else {
+                for (phase in PracticePhase.entries) {
+                    if (phase == PracticePhase.REVIEW) continue
+                    for (i in characters.indices) yield(Step(i, phase))
+                }
             }
-            isAllComplete = true
-            return
-        }
-        // Original interleaved mode: complete a phase across the whole set before
-        // advancing to the next phase.
-        while (
-            currentCharIndex < characters.size &&
-            !characters[currentCharIndex].getPhases().contains(currentGlobalPhase)
-        ) {
-            currentCharIndex++
-        }
-        while (
-            currentCharIndex >= characters.size &&
-            currentGlobalPhaseIndex < allPossiblePhases.lastIndex
-        ) {
-            currentGlobalPhaseIndex++
-            currentCharIndex = 0
-            while (
-                currentCharIndex < characters.size &&
-                !characters[currentCharIndex].getPhases().contains(currentGlobalPhase)
-            ) {
-                currentCharIndex++
-            }
-        }
-        if (currentCharIndex >= characters.size) {
-            isAllComplete = true
+        }.filter { isValid(it, review) }
+    }
+
+    /** The first valid step at or after [from] (strictly after when [strict]). */
+    private fun stepFrom(from: Step, strict: Boolean): Step? {
+        val key = sortKey(from)
+        return allSteps().firstOrNull {
+            val k = sortKey(it)
+            if (strict) k > key else k >= key
         }
     }
 
-    fun onPhaseTaskComplete() {
-        if (characters.isEmpty()) {
+    private val currentStep: Step get() = Step(currentCharIndex, currentPhase)
+
+    private fun moveTo(step: Step?) {
+        if (step == null) {
             isAllComplete = true
-            return
+        } else {
+            currentCharIndex = step.charIndex
+            currentPhase = step.phase
         }
-        if (isAbsoluteLastStep()) {
+    }
+
+    private fun alignCurrentPosition() {
+        if (isAllComplete) return
+        if (!isValid(currentStep)) moveTo(stepFrom(currentStep, strict = false))
+    }
+
+    fun onPhaseTaskComplete() {
+        val finished = currentChar
+        // Count a success when the unaided step of a character is done.
+        if (finished != null && currentPhase == PracticePhase.MEMORY_DRAW) {
+            ProgressStore.incrementSuccess(finished.character)
+        }
+        if (stepFrom(currentStep, strict = true) == null) {
             isAllComplete = true
-            currentChar?.let { ProgressStore.incrementSuccess(it.character) }
         } else {
             waitingForNext = true
         }
@@ -349,77 +438,7 @@ class PracticeViewModel(
 
     fun proceedNext() {
         waitingForNext = false
-        advancePhase()
-    }
-
-    private fun isAbsoluteLastStep(): Boolean {
-        if (practiceCharactersIndividually) {
-            val phasesForCurrentCharacter = currentChar?.getPhases().orEmpty()
-            // Later characters without phases (unavailable) do not count.
-            val hasLaterCharacter = (currentCharIndex + 1 until characters.size)
-                .any { characters[it].getPhases().isNotEmpty() }
-            return !hasLaterCharacter &&
-                phasesForCurrentCharacter.lastOrNull() == currentGlobalPhase
-        }
-        if (currentGlobalPhaseIndex != allPossiblePhases.lastIndex) return false
-        var next = currentCharIndex + 1
-        while (
-            next < characters.size &&
-            !characters[next].getPhases().contains(currentGlobalPhase)
-        ) {
-            next++
-        }
-        return next >= characters.size
-    }
-
-    private fun advancePhase() {
-        if (characters.isEmpty()) {
-            isAllComplete = true
-            return
-        }
-        if (practiceCharactersIndividually) {
-            val phasesForCurrentCharacter = currentChar?.getPhases().orEmpty()
-            val currentPhasePosition = phasesForCurrentCharacter.indexOf(currentGlobalPhase)
-            if (currentPhasePosition >= 0 && currentPhasePosition < phasesForCurrentCharacter.lastIndex) {
-                val nextPhase = phasesForCurrentCharacter[currentPhasePosition + 1]
-                currentGlobalPhaseIndex = allPossiblePhases.indexOf(nextPhase)
-            } else {
-                // alignCurrentPosition skips unavailable characters and marks the
-                // session complete when nothing is left.
-                currentCharIndex++
-                currentGlobalPhaseIndex = 0
-                alignCurrentPosition()
-            }
-            resetStrokeState()
-            return
-        }
-        var nextIndex = currentCharIndex + 1
-        while (
-            nextIndex < characters.size &&
-            !characters[nextIndex].getPhases().contains(currentGlobalPhase)
-        ) {
-            nextIndex++
-        }
-        if (nextIndex < characters.size) {
-            currentCharIndex = nextIndex
-        } else {
-            if (currentGlobalPhaseIndex < allPossiblePhases.lastIndex) {
-                currentGlobalPhaseIndex++
-                currentCharIndex = 0
-                while (
-                    currentCharIndex < characters.size &&
-                    !characters[currentCharIndex].getPhases().contains(currentGlobalPhase)
-                ) {
-                    currentCharIndex++
-                }
-                if (currentCharIndex >= characters.size) {
-                    advancePhase()
-                }
-            } else {
-                isAllComplete = true
-                currentChar?.let { ProgressStore.incrementSuccess(it.character) }
-            }
-        }
+        moveTo(stepFrom(currentStep, strict = true))
         resetStrokeState()
     }
 
@@ -447,6 +466,10 @@ class PracticeViewModel(
 
     fun finishStroke(canvasSize: Float) {
         val cp = currentChar ?: return
+        if (waitingForNext || isAllComplete) {
+            currentStrokePoints.clear()
+            return
+        }
         if (cp.medians.isEmpty()) {
             currentStrokePoints.clear()
             onPhaseTaskComplete()
@@ -464,11 +487,13 @@ class PracticeViewModel(
             completedStrokes.add(currentStrokePoints.toList())
             currentStrokePoints.clear()
             currentStrokeIndex++
+            mistakesOnStroke = 0
             if (currentStrokeIndex >= cp.medians.size) {
                 onPhaseTaskComplete()
             }
         } else {
             totalErrors++
+            mistakesOnStroke++
             currentStrokePoints.clear()
         }
     }
@@ -476,6 +501,7 @@ class PracticeViewModel(
     private fun resetStrokeState() {
         currentStrokeIndex = 0
         totalErrors = 0
+        mistakesOnStroke = 0
         currentStrokePoints.clear()
         completedStrokes.clear()
         selectedComponents.clear()

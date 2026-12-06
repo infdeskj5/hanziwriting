@@ -24,8 +24,11 @@ import com.infdesk.hanziwriting.utils.HanziTransform
 @Composable
 fun HanziCanvas(
     viewModel: PracticeViewModel,
-    showTemplate: Boolean,
-    useOriginalStrokes: Boolean = false,
+    /** Opacity of the full character outline; 0 hides it. */
+    templateAlpha: Float,
+    /** Draw the next expected stroke and a dot where it starts. */
+    highlightNextStroke: Boolean,
+    useOriginalStrokes: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val currentChar = viewModel.currentChar
@@ -38,8 +41,9 @@ fun HanziCanvas(
         val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
         val gridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f)
         val userColor = MaterialTheme.colorScheme.primary
-        val guideAlpha = 0.25f 
-        val guideColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = guideAlpha)
+        val guideColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = templateAlpha)
+        val hintColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+        val hintDotColor = MaterialTheme.colorScheme.primary
 
         // Keep null entries so SVG path indices continue to match stroke indices.
         val svgPaths: List<Path?> = remember(currentChar.strokes, canvasSizePx) {
@@ -79,9 +83,22 @@ fun HanziCanvas(
             drawLine(gridColor, Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = 1.5f)
             drawLine(gridColor, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = 1.5f)
 
-            if (showTemplate && svgPaths.size == currentChar.strokes.size) {
+            if (templateAlpha > 0f && svgPaths.size == currentChar.strokes.size) {
                 svgPaths.forEach { path ->
                     if (path != null) drawPath(path, guideColor, style = Fill)
+                }
+            }
+
+            val nextIndex = viewModel.currentStrokeIndex
+            if (highlightNextStroke && nextIndex < currentChar.medians.size) {
+                svgPaths.getOrNull(nextIndex)?.let { drawPath(it, hintColor, style = Fill) }
+                // Start dot: where the stroke begins, which also shows its direction.
+                currentChar.medians[nextIndex].firstOrNull()?.let { start ->
+                    drawCircle(
+                        color = hintDotColor,
+                        radius = size.width * 0.022f,
+                        center = HanziTransform.toCanvas(start, scale)
+                    )
                 }
             }
 

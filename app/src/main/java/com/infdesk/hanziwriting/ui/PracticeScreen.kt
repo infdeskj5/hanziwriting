@@ -36,10 +36,16 @@ fun PracticeScreen(
         context.getSharedPreferences(PracticePreferences.PREFS_NAME, Context.MODE_PRIVATE)
     }
     val practiceCharactersIndividually = remember {
-        practicePreferences.getBoolean(PracticePreferences.PRACTICE_CHARACTERS_INDIVIDUALLY, false)
+        practicePreferences.getBoolean(
+            PracticePreferences.PRACTICE_CHARACTERS_INDIVIDUALLY,
+            PracticePreferences.PRACTICE_CHARACTERS_INDIVIDUALLY_DEFAULT
+        )
     }
     val useOriginalStrokes = remember {
-        practicePreferences.getBoolean(PracticePreferences.USE_ORIGINAL_STROKES, false)
+        practicePreferences.getBoolean(
+            PracticePreferences.USE_ORIGINAL_STROKES,
+            PracticePreferences.USE_ORIGINAL_STROKES_DEFAULT
+        )
     }
     val viewModel = remember(practiceCharactersIndividually) {
         PracticeViewModel(
@@ -62,7 +68,7 @@ fun PracticeScreen(
         }
     }
     val currentChar = viewModel.currentChar
-    val phase = viewModel.currentGlobalPhase
+    val phase = viewModel.currentPhase
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -79,9 +85,16 @@ fun PracticeScreen(
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
+            val stepLabel = if (phase == PracticePhase.REVIEW) {
+                "Review"
+            } else if (viewModel.stepCount > 0) {
+                "Step ${viewModel.stepNumber}/${viewModel.stepCount}"
+            } else ""
+            val charLabel = if (viewModel.characters.size > 1) {
+                "Char ${viewModel.currentCharIndex + 1}/${viewModel.characters.size}"
+            } else ""
             Text(
-                "Phase ${viewModel.currentGlobalPhaseIndex + 1}/5 - " +
-                    "Char ${viewModel.currentCharIndex + 1}/${viewModel.characters.size}",
+                listOf(stepLabel, charLabel).filter { it.isNotEmpty() }.joinToString("  ·  "),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -121,48 +134,48 @@ fun PracticeScreen(
                 .fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
+            // The prompt gets weaker step by step: an animated model, then the
+            // glyph, then only the instruction (with pinyin and meaning below).
             when (phase) {
-                PracticePhase.ANIMATION -> {
-                    AnimationCanvas(
-                        medians = currentChar.medians,
-                        strokes = currentChar.strokes,
-                        modifier = Modifier.size(100.dp),
-                        autoPlay = true,
-                        loop = true,
-                        showGuide = true,
-                        useSvgFill = true,
-                        frameDelayMs = 16,
-                        onComplete = {}
-                    )
-                }
-                PracticePhase.TRACE_WITH_TEMPLATE -> {
-                    Text(
-                        data.character,
-                        style = MaterialTheme.typography.displayLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                PracticePhase.STRUCTURE_QUIZ -> {
-                    Text(
-                        "Select components in writing order",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-                PracticePhase.TRACE_BLIND_TEMPLATE -> {
-                    Text(
-                        "Draw with template",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                PracticePhase.MEMORY_DRAW -> {
-                    Text(
-                        "Draw from memory",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
+                PracticePhase.WATCH_AND_TRACE -> AnimationCanvas(
+                    medians = currentChar.medians,
+                    strokes = currentChar.strokes,
+                    modifier = Modifier.size(100.dp),
+                    autoPlay = true,
+                    loop = true,
+                    showGuide = true,
+                    useSvgFill = true,
+                    frameDelayMs = 16,
+                    onComplete = {}
+                )
+                PracticePhase.GUIDED_TRACE, PracticePhase.TRACE -> Text(
+                    data.character,
+                    style = MaterialTheme.typography.displayLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                else -> Text(
+                    phase.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                    color = if (phase == PracticePhase.MEMORY_DRAW || phase == PracticePhase.REVIEW) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
             }
+        }
+        // Instruction line for the steps whose header shows the model itself.
+        if (phase == PracticePhase.WATCH_AND_TRACE || phase == PracticePhase.GUIDED_TRACE ||
+            phase == PracticePhase.TRACE
+        ) {
+            Text(
+                phase.title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         Box(
@@ -202,9 +215,6 @@ fun PracticeScreen(
                 )
             }
         } else {
-            val showTemplate = phase == PracticePhase.ANIMATION ||
-                phase == PracticePhase.TRACE_WITH_TEMPLATE ||
-                phase == PracticePhase.TRACE_BLIND_TEMPLATE
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -213,7 +223,8 @@ fun PracticeScreen(
             ) {
                 HanziCanvas(
                     viewModel = viewModel,
-                    showTemplate = showTemplate,
+                    templateAlpha = phase.templateAlpha,
+                    highlightNextStroke = viewModel.highlightNextStroke,
                     useOriginalStrokes = useOriginalStrokes,
                     modifier = Modifier.size(300.dp)
                 )

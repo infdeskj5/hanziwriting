@@ -52,10 +52,10 @@ fun SettingsScreen(onListsChanged: () -> Unit = {}) {
         context.getSharedPreferences(PracticePreferences.PREFS_NAME, Context.MODE_PRIVATE)
     }
     var practiceCharactersIndividually by remember {
-        mutableStateOf(practicePreferences.getBoolean(PracticePreferences.PRACTICE_CHARACTERS_INDIVIDUALLY, false))
+        mutableStateOf(practicePreferences.getBoolean(PracticePreferences.PRACTICE_CHARACTERS_INDIVIDUALLY, PracticePreferences.PRACTICE_CHARACTERS_INDIVIDUALLY_DEFAULT))
     }
     var useOriginalStrokes by remember {
-        mutableStateOf(practicePreferences.getBoolean(PracticePreferences.USE_ORIGINAL_STROKES, false))
+        mutableStateOf(practicePreferences.getBoolean(PracticePreferences.USE_ORIGINAL_STROKES, PracticePreferences.USE_ORIGINAL_STROKES_DEFAULT))
     }
 
     val exportListsLauncher = rememberLauncherForActivityResult(
@@ -263,7 +263,7 @@ fun SettingsScreen(onListsChanged: () -> Unit = {}) {
         Spacer(modifier = Modifier.height(8.dp))
         PracticeSettingCard(
             title = "Practice one character at a time",
-            description = "Complete all available learning steps for one Hanzi before moving to the next.",
+            description = "Complete every learning step for one Hanzi before moving to the next, then review them all from memory at the end.",
             checked = practiceCharactersIndividually,
             onCheckedChange = { enabled ->
                 practiceCharactersIndividually = enabled
