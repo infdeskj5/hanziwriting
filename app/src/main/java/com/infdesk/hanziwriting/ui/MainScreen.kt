@@ -30,6 +30,7 @@ import com.infdesk.hanziwriting.utils.AppState
 import com.infdesk.hanziwriting.utils.DebugLog
 import com.infdesk.hanziwriting.utils.Diagnostics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -99,6 +100,9 @@ fun InitializationFailureScreen(onRetry: () -> Unit) {
         Button(onClick = onRetry) { Text("Try again") }
     }
 }
+
+// Short pause after the first frame before the off-screen tabs are composed.
+private const val PAGE_WARM_UP_DELAY_MS = 300L
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -189,6 +193,16 @@ fun HanziWritingApp() {
         if (displayState == "Lists") reloadLists()
     }
     val isTopLevel = displayState == "Search" || displayState == "Lists" || displayState == "Settings"
+    // The first swipe used to stutter: Lists and Settings were composed only when
+    // the drag began, while their code was still cold. Once the first screen has
+    // been drawn, compose the other tabs off-screen so the first swipe is as
+    // smooth as later ones. Deferred so it does not delay the first frame.
+    var pagesWarm by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        delay(PAGE_WARM_UP_DELAY_MS)
+        pagesWarm = true
+    }
     // Back from Lists or Settings returns to Search instead of leaving the app.
     BackHandler(enabled = isTopLevel && pagerState.currentPage != 0) {
         scope.launch { pagerState.animateScrollToPage(0) }
@@ -265,8 +279,9 @@ fun HanziWritingApp() {
                 "Search", "Lists", "Settings" -> HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
-                    // Only the visible page stays composed once the swipe settles.
-                    beyondBoundsPageCount = 0,
+                    // Keep every tab composed once warm-up has run, so a swipe only
+                    // moves already-built pages instead of composing one mid-drag.
+                    beyondBoundsPageCount = if (pagesWarm) Screen.entries.size - 1 else 0,
                     key = { Screen.entries[it].name }
                 ) { page ->
                     when (Screen.entries[page]) {
@@ -278,7 +293,8 @@ fun HanziWritingApp() {
                             completedSearchQuery = completedSearchQuery,
                             onSearchCompleted = { completedSearchQuery = it },
                             resultsListState = searchResultsListState,
-                            onWordClick = { wordBackStack = listOf(it) }
+                            onWordClick = { wordBackStack = listOf(it) },
+                            isCurrentPage = pagerState.currentPage == page
                         )
                         Screen.Lists -> ListsScreen(
                             cachedLists = cachedLists,

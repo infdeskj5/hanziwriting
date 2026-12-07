@@ -1,0 +1,6 @@
+# Baseline profile: ask ART to compile the app's own code ahead of time, so
+# the first swipes and screens after an install do not run interpreted/JIT.
+# The Compose libraries ship their own profiles; AGP merges them with this one
+# for non-debuggable builds (bench). ProfileInstaller applies the result.
+HSPLcom/infdesk/hanziwriting/**->**(**)**
+Lcom/infdesk/hanziwriting/**;
