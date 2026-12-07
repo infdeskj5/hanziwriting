@@ -322,6 +322,16 @@ fun HanziWritingApp() {
                             cachedName = listContentsName,
                             cachedItems = listContentsItems,
                             onItemsLoaded = { name, items ->
+                                if (listContentsItems == null) {
+                                    // First load of this list: open scrolled to the
+                                    // bottom (the first-added item). The LazyColumn is
+                                    // first composed with this state, so the top is
+                                    // never shown for a frame. Later refreshes keep
+                                    // the user's position.
+                                    listContentsListState = LazyListState(
+                                        firstVisibleItemIndex = (items.size - 1).coerceAtLeast(0)
+                                    )
+                                }
                                 listContentsName = name
                                 listContentsItems = items
                             },

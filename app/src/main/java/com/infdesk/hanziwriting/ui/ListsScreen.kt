@@ -278,8 +278,14 @@ fun ListsScreen(
                                         )
                                     )
                                 )
-                                .clickable(enabled = draggingListId == null) {
-                                    onListContentsClick(list.listId)
+                                // Never toggle `enabled` here: a disabled clickable drops
+                                // its hoverable pointer node, and removing a pointer node
+                                // mid-gesture cancels every gesture beneath it, i.e. the
+                                // drag that just started on the grip. Ignore taps instead.
+                                .clickable {
+                                    if (draggingListId == null && releasingListId == null) {
+                                        onListContentsClick(list.listId)
+                                    }
                                 }
                                 .graphicsLayer {
                                     // Reads layout and drag state here, in the draw

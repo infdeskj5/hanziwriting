@@ -61,6 +61,9 @@ fun ListContentsScreen(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val characters = cachedItems.orEmpty()
+    // Insertion order is bottom-to-top on screen; the LazyColumn lays out
+    // top-to-bottom, so it renders a reversed view.
+    val visualItems = remember(characters) { characters.asReversed() }
     val listName = cachedName ?: "List contents"
     val isLoading = cachedItems == null
     var itemToAdd by remember { mutableStateOf<String?>(null) }
@@ -161,80 +164,88 @@ fun ListContentsScreen(
                 }
             }
             else -> {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    // Item 0 is anchored to the bottom. This preserves the list's
-                    // established bottom-first ordering without OFFSET page loads.
-                    reverseLayout = true,
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(characters, key = { it }) { item ->
-                        val isSelected = item in selectedItems
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .background(
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    }
-                                )
-                                // Tap anywhere outside the buttons: item details.
-                                // Long-press: toggle selection.
-                                .combinedClickable(
-                                    onClickLabel = "View details",
-                                    onLongClickLabel = if (isSelected) "Deselect" else "Select",
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onSelectionChange(
-                                            if (isSelected) selectedItems - item else selectedItems + item
-                                        )
-                                    },
-                                    onClick = { onWordClick(item) }
-                                )
-                                .heightIn(min = 56.dp)
-                                .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = item,
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { itemToAdd = item },
-                                modifier = Modifier.size(44.dp)
+                // Bottom-first, thumb-friendly layout:
+                // - The first-added item sits at the bottom and later items stack
+                //   above it. A normal LazyColumn with reversed data and bottom
+                //   alignment is used because on Compose 1.6 `reverseLayout` only
+                //   anchors content to the bottom once it fills the viewport, so short
+                //   lists used to start at the top.
+                // - Half a viewport of space above the newest item lets the top of a
+                //   long list scroll down to mid-screen, within reach of the thumb.
+                // The state opens at the bottom (see HanziWritingApp).
+                BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = maxHeight / 2, bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)
+                    ) {
+                        items(visualItems, key = { it }) { item ->
+                            val isSelected = item in selectedItems
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .background(
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        }
+                                    )
+                                    // Tap anywhere outside the buttons: item details.
+                                    // Long-press: toggle selection.
+                                    .combinedClickable(
+                                        onClickLabel = "View details",
+                                        onLongClickLabel = if (isSelected) "Deselect" else "Select",
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onSelectionChange(
+                                                if (isSelected) selectedItems - item else selectedItems + item
+                                            )
+                                        },
+                                        onClick = { onWordClick(item) }
+                                    )
+                                    .heightIn(min = 56.dp)
+                                    .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.PlaylistAdd,
-                                    contentDescription = "Add $item to another list",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                Text(
+                                    text = item,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                            IconButton(
-                                onClick = { onPracticeItemClick(item) },
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    contentDescription = "Practice $item",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Checkbox(
-                                checked = isSelected,
-                                onCheckedChange = { checked ->
-                                    onSelectionChange(
-                                        if (checked) selectedItems + item else selectedItems - item
+                                IconButton(
+                                    onClick = { itemToAdd = item },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.PlaylistAdd,
+                                        contentDescription = "Add $item to another list",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            )
+                                IconButton(
+                                    onClick = { onPracticeItemClick(item) },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = "Practice $item",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked ->
+                                        onSelectionChange(
+                                            if (checked) selectedItems + item else selectedItems - item
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }
