@@ -1,13 +1,11 @@
 package com.infdesk.hanziwriting.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
@@ -30,7 +28,6 @@ import com.infdesk.hanziwriting.utils.AppState
 import com.infdesk.hanziwriting.utils.DebugLog
 import com.infdesk.hanziwriting.utils.Diagnostics
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -101,10 +98,6 @@ fun InitializationFailureScreen(onRetry: () -> Unit) {
     }
 }
 
-// Short pause after the first frame before the off-screen tabs are composed.
-private const val PAGE_WARM_UP_DELAY_MS = 300L
-
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HanziWritingApp() {
     val context = LocalContext.current
@@ -133,8 +126,7 @@ fun HanziWritingApp() {
     }
 
     // Reload the small list table. Called when Lists becomes visible and right
-    // after Settings creates, imports or removes lists, so an adjacent Lists page
-    // revealed by a swipe never shows the old set for a frame.
+    // after Settings creates, imports or removes lists.
     suspend fun reloadLists() {
         runCatching { listDao.getAllLists() }
             .onSuccess { cachedLists = applySavedListOrder(it) }
@@ -150,10 +142,9 @@ fun HanziWritingApp() {
     }
 
     val scope = rememberCoroutineScope()
-    // The three top-level tabs live in a HorizontalPager: swipe between them, or
-    // tap the bottom bar. The pager state is the single source of the current tab.
-    val pagerState = rememberPagerState(pageCount = { Screen.entries.size })
-    val currentScreen = Screen.entries[pagerState.currentPage]
+    // The three top-level tabs switch only by tapping the bottom bar, as in
+    // standard Material navigation. There is no horizontal swiping.
+    var currentScreen by rememberSaveable { mutableStateOf(Screen.Search) }
     var wordBackStack by remember { mutableStateOf<List<String>>(emptyList()) }
     var practiceCharacter by remember { mutableStateOf<String?>(null) }
     var practiceListId by remember { mutableStateOf<Int?>(null) }
@@ -173,7 +164,7 @@ fun HanziWritingApp() {
     var completedSearchQuery by remember { mutableStateOf("") }
     val searchResultsListState = rememberLazyListState()
     // Keep Lists scroll position alive while List Contents is displayed.
-    val listsLazyListState = rememberLazyListState()
+    val listsScrollState = rememberScrollState()
     val currentWord = wordBackStack.lastOrNull()
     val displayState = when {
         customPracticeItems != null -> "CustomListPractice"
@@ -193,19 +184,9 @@ fun HanziWritingApp() {
         if (displayState == "Lists") reloadLists()
     }
     val isTopLevel = displayState == "Search" || displayState == "Lists" || displayState == "Settings"
-    // The first swipe used to stutter: Lists and Settings were composed only when
-    // the drag began, while their code was still cold. Once the first screen has
-    // been drawn, compose the other tabs off-screen so the first swipe is as
-    // smooth as later ones. Deferred so it does not delay the first frame.
-    var pagesWarm by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        delay(PAGE_WARM_UP_DELAY_MS)
-        pagesWarm = true
-    }
     // Back from Lists or Settings returns to Search instead of leaving the app.
-    BackHandler(enabled = isTopLevel && pagerState.currentPage != 0) {
-        scope.launch { pagerState.animateScrollToPage(0) }
+    BackHandler(enabled = isTopLevel && currentScreen != Screen.Search) {
+        currentScreen = Screen.Search
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -233,14 +214,14 @@ fun HanziWritingApp() {
                         disabledIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
                         disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                     )
-                    Screen.entries.forEachIndexed { index, screen ->
+                    Screen.entries.forEach { screen ->
                         NavigationBarItem(
                             icon = { Icon(screen.icon, contentDescription = screen.title) },
                             label = { Text(screen.title) },
-                            selected = pagerState.targetPage == index,
+                            selected = currentScreen == screen,
                             colors = itemColors,
                             onClick = {
-                                scope.launch { pagerState.animateScrollToPage(index) }
+                                currentScreen = screen
                                 wordBackStack = emptyList()
                                 practiceCharacter = null
                                 practiceListId = null
@@ -276,15 +257,8 @@ fun HanziWritingApp() {
         // avoidable frame drops on mid-range devices.
         Box(Modifier.fillMaxSize().padding(contentPadding)) {
             when (displayState) {
-                "Search", "Lists", "Settings" -> HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    // Keep every tab composed once warm-up has run, so a swipe only
-                    // moves already-built pages instead of composing one mid-drag.
-                    beyondBoundsPageCount = if (pagesWarm) Screen.entries.size - 1 else 0,
-                    key = { Screen.entries[it].name }
-                ) { page ->
-                    when (Screen.entries[page]) {
+                "Search", "Lists", "Settings" -> {
+                    when (currentScreen) {
                         Screen.Search -> SearchScreen(
                             searchQuery = searchQuery,
                             onSearchQueryChange = { searchQuery = it },
@@ -293,12 +267,11 @@ fun HanziWritingApp() {
                             completedSearchQuery = completedSearchQuery,
                             onSearchCompleted = { completedSearchQuery = it },
                             resultsListState = searchResultsListState,
-                            onWordClick = { wordBackStack = listOf(it) },
-                            isCurrentPage = pagerState.currentPage == page
+                            onWordClick = { wordBackStack = listOf(it) }
                         )
                         Screen.Lists -> ListsScreen(
                             cachedLists = cachedLists,
-                            listState = listsLazyListState,
+                            scrollState = listsScrollState,
                             onListsChanged = { cachedLists = it },
                             onPracticeListClick = {
                                 Diagnostics.mark("practiceTap:$it")

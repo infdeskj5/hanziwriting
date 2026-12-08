@@ -49,9 +49,7 @@ fun SearchScreen(
     completedSearchQuery: String,
     onSearchCompleted: (String) -> Unit,
     resultsListState: LazyListState,
-    onWordClick: (String) -> Unit,
-    // False while Search stays composed as an off-screen pager page.
-    isCurrentPage: Boolean = true
+    onWordClick: (String) -> Unit
 ) {
     val context = LocalContext.current
     val dao = remember { AppDatabase.getDatabase(context).hanziDao() }
@@ -73,16 +71,7 @@ fun SearchScreen(
     var retryCount by remember(searchQuery) { mutableStateOf(0) }
     val latestSearchQuery by rememberUpdatedState(searchQuery)
 
-    // The pager keeps this page composed behind Lists and Settings, so an
-    // off-screen Search must not keep the keyboard open or capture Back.
-    LaunchedEffect(isCurrentPage) {
-        if (!isCurrentPage) {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-        }
-    }
-
-    BackHandler(enabled = isCurrentPage && (searchQuery.isNotBlank() || searchResults.isNotEmpty())) {
+    BackHandler(enabled = searchQuery.isNotBlank() || searchResults.isNotEmpty()) {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         onSearchQueryChange("")
