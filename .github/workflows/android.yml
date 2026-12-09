@@ -103,7 +103,7 @@ jobs:
           path: |
             app/src/main/assets/hanzi_database_prebuilt.db
             app/src/main/assets/hanzi_vocabulary_metadata.db
-          key: hanzi-room-db-v3-${{ runner.os }}-${{ hashFiles('app/src/main/assets/cedict_ts.u8', 'app/src/main/assets/dictionary.txt', 'app/src/main/assets/graphics.txt', 'app/src/main/assets/hsk-3.0-words-all.json', 'app/src/main/assets/tocfl-words.json', 'app/src/main/assets/tocfl-202307.csv', 'scripts/build_prebuilt_db.py') }}
+          key: hanzi-room-db-v4-${{ runner.os }}-${{ hashFiles('app/src/main/assets/cedict_ts.u8', 'app/src/main/assets/dictionary.txt', 'app/src/main/assets/graphics.txt', 'app/src/main/assets/hsk-3.0-words-all.json', 'app/src/main/assets/tocfl-words.json', 'app/src/main/assets/tocfl-202307.csv', 'scripts/build_prebuilt_db.py') }}
 
       - name: Generate prebuilt Room database
         if: steps.hanzi-db-cache.outputs.cache-hit != 'true'

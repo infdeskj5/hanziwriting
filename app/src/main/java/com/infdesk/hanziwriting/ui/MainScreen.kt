@@ -165,6 +165,8 @@ fun HanziWritingApp() {
     val searchResultsListState = rememberLazyListState()
     // Keep Lists scroll position alive while List Contents is displayed.
     val listsScrollState = rememberScrollState()
+    // Settings scroll position survives switching tabs and opening other pages.
+    val settingsScrollState = rememberScrollState()
     val currentWord = wordBackStack.lastOrNull()
     val displayState = when {
         customPracticeItems != null -> "CustomListPractice"
@@ -288,7 +290,8 @@ fun HanziWritingApp() {
                             }
                         )
                         Screen.Settings -> SettingsScreen(
-                            onListsChanged = { scope.launch { reloadLists() } }
+                            onListsChanged = { scope.launch { reloadLists() } },
+                            scrollState = settingsScrollState
                         )
                     }
                 }

@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ListItem::class,
         HanziWordForm::class,
         VocabularyEntry::class,
-        StudyListBinding::class
+        StudyListBinding::class,
+        DictionaryEntry::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,7 +26,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         private const val DATABASE_NAME = "hanzi_database"
-        private const val PREBUILT_DATABASE_ASSET = "hanzi_database_prebuilt.db"
+        const val PREBUILT_DATABASE_ASSET = "hanzi_database_prebuilt.db"
         const val VOCABULARY_METADATA_ASSET = "hanzi_vocabulary_metadata.db"
 
         @Volatile
@@ -78,6 +79,26 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Every CC-CEDICT entry, one row per pronunciation. Fresh installs get the
+         * table filled from the prebuilt asset (whose script already creates it,
+         * hence IF NOT EXISTS); upgraded installs get it empty here and filled by
+         * DatabaseInitializer. Names match Room's defaults for schema validation.
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS dictionary_entries (id INTEGER NOT NULL, simplified TEXT NOT NULL, traditional TEXT NOT NULL, pinyin TEXT NOT NULL, definition TEXT NOT NULL, PRIMARY KEY(id))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_dictionary_entries_simplified ON dictionary_entries(simplified)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_dictionary_entries_traditional ON dictionary_entries(traditional)"
+                )
+            }
+        }
+
         fun hasPrebuiltDatabase(context: Context): Boolean =
             context.applicationContext.assets.list("")?.contains(PREBUILT_DATABASE_ASSET) == true
 
@@ -97,7 +118,7 @@ abstract class AppDatabase : RoomDatabase() {
                         builder.createFromAsset(PREBUILT_DATABASE_ASSET)
                     }
                     val instance = builder
-                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                         .fallbackToDestructiveMigration()
                         .build()
                     INSTANCE = instance

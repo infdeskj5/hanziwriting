@@ -13,7 +13,8 @@ object DatabaseInitializer {
     private const val PREFS_NAME = "hanzi_init"
     private const val KEY_INIT_VERSION = "init_version"
     // Version 6 adds prebuilt traditional/simplified pairs and HSK/TOCFL metadata.
-    private const val CURRENT_INIT_VERSION = 6
+    // Version 7 adds the unmerged CC-CEDICT entries (all pronunciations).
+    private const val CURRENT_INIT_VERSION = 7
 
     fun needsInitialization(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -44,6 +45,12 @@ object DatabaseInitializer {
                         "The prebuilt Hanzi database is empty or incomplete."
                     }
                     DebugLog.d("DBInit", "Prebuilt DB opened: $characterCount characters, $graphicsCount graphics")
+                    if (scalarCount(sqlite, "SELECT COUNT(*) FROM dictionary_entries") == 0L) {
+                        // Upgraded install: Room created the table empty.
+                        AppState.initMessage = "Updating dictionary…"
+                        AppState.initProgress = 0.50f
+                        importDictionaryEntries(context, sqlite)
+                    }
                 } else {
                     // Development fallback for local builds that do not run the CI
                     // prebuild workflow. Release APKs use the prebuilt database.
@@ -101,6 +108,42 @@ object DatabaseInitializer {
 
     private fun scalarCount(db: androidx.sqlite.db.SupportSQLiteDatabase, query: String): Long =
         db.query(query).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+
+    /**
+     * Upgrade-only path: copy the CC-CEDICT entries from the bundled prebuilt
+     * database with SQL. Only the dictionary table is read; the user's lists and
+     * every other table are untouched.
+     */
+    private fun importDictionaryEntries(
+        context: Context,
+        destination: androidx.sqlite.db.SupportSQLiteDatabase
+    ) {
+        val cachedFile = File(context.cacheDir, "hanzi_dictionary_import.db")
+        context.assets.open(AppDatabase.PREBUILT_DATABASE_ASSET).use { input ->
+            FileOutputStream(cachedFile).use { output -> input.copyTo(output) }
+        }
+        var attached = false
+        try {
+            destination.execSQL("ATTACH DATABASE ? AS dictionary_source", arrayOf(cachedFile.absolutePath))
+            attached = true
+            destination.beginTransaction()
+            try {
+                destination.execSQL(
+                    "INSERT OR IGNORE INTO dictionary_entries (id, simplified, traditional, pinyin, definition) " +
+                        "SELECT id, simplified, traditional, pinyin, definition FROM dictionary_source.dictionary_entries"
+                )
+                destination.setTransactionSuccessful()
+            } finally {
+                destination.endTransaction()
+            }
+        } finally {
+            if (attached) runCatching { destination.execSQL("DETACH DATABASE dictionary_source") }
+            cachedFile.delete()
+        }
+        val entries = scalarCount(destination, "SELECT COUNT(*) FROM dictionary_entries")
+        check(entries > 0L) { "The prebuilt dictionary entries are missing." }
+        DebugLog.d("DBInit", "Dictionary entries imported: $entries")
+    }
 
     /**
      * Upgrade-only path: attach the already-indexed metadata DB and copy it with SQL.

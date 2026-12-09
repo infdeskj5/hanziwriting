@@ -75,6 +75,16 @@ CREATE TABLE study_list_bindings (
     PRIMARY KEY(source, level)
 );
 CREATE INDEX index_study_list_bindings_listId ON study_list_bindings(listId);
+CREATE TABLE dictionary_entries (
+    id INTEGER NOT NULL,
+    simplified TEXT NOT NULL,
+    traditional TEXT NOT NULL,
+    pinyin TEXT NOT NULL,
+    definition TEXT NOT NULL,
+    PRIMARY KEY(id)
+);
+CREATE INDEX index_dictionary_entries_simplified ON dictionary_entries(simplified);
+CREATE INDEX index_dictionary_entries_traditional ON dictionary_entries(traditional);
 """
 
 METADATA_SCHEMA = """
@@ -156,6 +166,9 @@ def parse_cedict(path: Path, main: sqlite3.Connection) -> tuple[set[tuple[str, s
     traditional_counts: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     char_counts: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     rows: list[tuple[str, str, str, str, str, str, str]] = []
+    # Every line, unmerged: hanzi_characters keeps one row per simplified form,
+    # so a character's other pronunciations (还 hai2/huan2) survive only here.
+    entries: list[tuple[int, str, str, str, str]] = []
 
     with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
         for line in handle:
@@ -170,6 +183,7 @@ def parse_cedict(path: Path, main: sqlite3.Connection) -> tuple[set[tuple[str, s
             if len(simplified) == 1 and len(traditional) == 1:
                 char_counts[simplified][traditional] += 1
             rows.append((simplified, pinyin, definition.replace("/", ", "), "", "", "", ""))
+            entries.append((len(entries) + 1, simplified, traditional, pinyin, definition))
             if len(rows) >= 2000:
                 main.executemany(
                     "INSERT OR REPLACE INTO hanzi_characters "
@@ -183,6 +197,10 @@ def parse_cedict(path: Path, main: sqlite3.Connection) -> tuple[set[tuple[str, s
             "(character,pinyin,definition,radical,decomposition,matchesJson,mmaDefinition) "
             "VALUES (?,?,?,?,?,?,?)", rows
         )
+    main.executemany(
+        "INSERT INTO dictionary_entries (id,simplified,traditional,pinyin,definition) VALUES (?,?,?,?,?)",
+        entries
+    )
 
     return forms, traditional_counts
 
@@ -632,7 +650,8 @@ def validate(main_path: Path, metadata_path: Path) -> None:
         ROOM_DATABASE_VERSION,
         {
             "hanzi_characters", "hanzi_graphics", "practice_lists", "list_items",
-            "hanzi_word_forms", "vocabulary_entries", "study_list_bindings"
+            "hanzi_word_forms", "vocabulary_entries", "study_list_bindings",
+            "dictionary_entries"
         }
     )
     metadata_counts = check_db(
@@ -642,6 +661,8 @@ def validate(main_path: Path, metadata_path: Path) -> None:
     )
     if main_counts["hanzi_characters"] <= 0 or main_counts["hanzi_graphics"] <= 0:
         raise ValueError("The main Room database has no dictionary or stroke-graphics records")
+    if main_counts["dictionary_entries"] <= 0:
+        raise ValueError("The main Room database has no CC-CEDICT entries")
     if main_counts["hanzi_word_forms"] <= 0 or main_counts["vocabulary_entries"] <= 0:
         raise ValueError("The main Room database is missing prebuilt script/vocabulary metadata")
     if metadata_counts["hanzi_word_forms"] <= 0:

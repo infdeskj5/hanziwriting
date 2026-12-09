@@ -33,6 +33,10 @@ interface HanziDao {
     @Query("SELECT * FROM hanzi_characters WHERE character = :character LIMIT 1")
     suspend fun getCharacterExact(character: String): HanziCharacter?
 
+    /** Every CC-CEDICT entry written as [word] in either script, in file order. */
+    @Query("SELECT * FROM dictionary_entries WHERE simplified = :word OR traditional = :word ORDER BY id")
+    suspend fun getDictionaryEntries(word: String): List<DictionaryEntry>
+
     /** Batched planning lookup for PracticeViewModel. Callers must chunk the
      * input (<= ~300 items) to stay inside SQLite's bind-variable limit. */
     @Query("SELECT * FROM hanzi_characters WHERE character IN (:characters)")

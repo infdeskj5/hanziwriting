@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,7 +43,11 @@ private const val LIST_BACKUP_VERSION = 1
 /** [onListsChanged] lets the app reload My Lists right away, so the Lists page
  * is already up to date when the user swipes to it. */
 @Composable
-fun SettingsScreen(onListsChanged: () -> Unit = {}) {
+fun SettingsScreen(
+    onListsChanged: () -> Unit = {},
+    // Hoisted by the caller so the position survives leaving Settings.
+    scrollState: ScrollState = rememberScrollState()
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = remember { AppDatabase.getDatabase(context).hanziDao() }
@@ -208,7 +213,7 @@ fun SettingsScreen(onListsChanged: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineLarge)

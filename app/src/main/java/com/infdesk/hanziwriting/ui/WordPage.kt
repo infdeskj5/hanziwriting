@@ -28,6 +28,7 @@ import com.google.gson.reflect.TypeToken
 import com.infdesk.hanziwriting.data.AppDatabase
 import com.infdesk.hanziwriting.data.HanziCharacter
 import com.infdesk.hanziwriting.utils.DebugLog
+import com.infdesk.hanziwriting.utils.DictionaryReadings
 import com.infdesk.hanziwriting.utils.PinyinUtils
 
 private data class StrokeAnimationData(
@@ -64,6 +65,8 @@ fun WordPage(
     var alternateForms by remember { mutableStateOf<List<String>>(emptyList()) }
     var alternateSectionTitle by remember { mutableStateOf("Traditional Chinese") }
     var hskLevels by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Every pronunciation with its own senses (还: hái, huán).
+    var readings by remember { mutableStateOf<List<DictionaryReadings.Reading>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var showAddToListDialog by remember { mutableStateOf(false) }
 
@@ -78,6 +81,7 @@ fun WordPage(
         components = emptyList()
         alternateForms = emptyList()
         hskLevels = emptyList()
+        readings = emptyList()
         val forms = dao.getWordForms(word)
         val isTraditionalInput =
             forms.none { it.simplified == word } && forms.any { it.traditional == word && it.simplified != word }
@@ -120,6 +124,18 @@ fun WordPage(
             // MakeMeAHanzi-only rows have no CC-CEDICT definition.
             if (row.definition.isBlank()) row.copy(definition = row.mmaDefinition) else row
         }
+        // Fuse every CC-CEDICT entry written as this word in either script, plus
+        // MakeMeAHanzi readings CC-CEDICT lacks. MakeMeAHanzi rows store their
+        // pinyin array space-separated; only single characters come from it.
+        val mmaRow = exactRow ?: canonicalRow
+        val mmaPinyin = if (word.length == 1 && mmaRow != null && mmaRow.mmaDefinition.isNotBlank()) {
+            mmaRow.pinyin.split(' ').filter { it.isNotBlank() && it.none(Char::isDigit) }
+        } else emptyList()
+        readings = DictionaryReadings.fuse(
+            entries = dao.getDictionaryEntries(word).map { DictionaryReadings.Entry(it.pinyin, it.definition) },
+            extraPinyin = mmaPinyin,
+            extraDefinition = mmaRow?.mmaDefinition.orEmpty()
+        )
         charData = loadedCharacter
         // Ideographic Description Characters U+2FF0..U+2FFB, written as escapes so
         // copy/paste pipelines can never turn them into empty character literals.
@@ -170,6 +186,16 @@ fun WordPage(
             }
             else -> {
                 val data = charData!!
+                // Fall back to the single stored row when CC-CEDICT has no entry.
+                val pinyinLine = if (readings.isNotEmpty()) readings.joinToString(", ") { it.pinyin }
+                else PinyinUtils.convertToToneMarks(data.pinyin)
+                val definitionText = when {
+                    readings.size > 1 -> readings.joinToString("\n\n") { r ->
+                        r.pinyin + "\n" + r.senses.joinToString("; ")
+                    }
+                    readings.size == 1 && readings[0].senses.isNotEmpty() -> readings[0].senses.joinToString("; ")
+                    else -> data.definition
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 12.dp),
@@ -206,14 +232,14 @@ fun WordPage(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        PinyinUtils.convertToToneMarks(data.pinyin),
+                                        pinyinLine,
                                         style = MaterialTheme.typography.headlineSmall,
                                         modifier = Modifier.weight(1f),
                                         textAlign = TextAlign.Center
                                     )
                                     IconButton(
-                                        onClick = { copyValue("Pinyin", PinyinUtils.convertToToneMarks(data.pinyin)) },
-                                        enabled = data.pinyin.isNotBlank()
+                                        onClick = { copyValue("Pinyin", pinyinLine) },
+                                        enabled = pinyinLine.isNotBlank()
                                     ) {
                                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy pinyin")
                                     }
@@ -240,16 +266,43 @@ fun WordPage(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        data.definition,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    if (readings.size > 1) {
+                                        // One section per pronunciation.
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            readings.forEach { reading ->
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Text(
+                                                        reading.pinyin,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        reading.senses.joinToString("; "),
+                                                        style = MaterialTheme.typography.bodyLarge,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            definitionText,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                     IconButton(
-                                        onClick = { copyValue("Definition", data.definition) },
-                                        enabled = data.definition.isNotBlank()
+                                        onClick = { copyValue("Definition", definitionText) },
+                                        enabled = definitionText.isNotBlank()
                                     ) {
                                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy definition")
                                     }

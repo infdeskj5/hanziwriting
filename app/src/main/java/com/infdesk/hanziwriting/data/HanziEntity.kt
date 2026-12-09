@@ -80,6 +80,24 @@ data class StudyListBinding(
     val listId: Int
 )
 
+/**
+ * One CC-CEDICT line, unmerged. A character with several pronunciations (还:
+ * hai2 and huan2) has one row per pronunciation, which Word Details fuses.
+ * [id] is the line order in cedict_ts.u8. The prebuilt DB script creates the
+ * same table; keep both in sync.
+ */
+@Entity(
+    tableName = "dictionary_entries",
+    indices = [Index(value = ["simplified"]), Index(value = ["traditional"])]
+)
+data class DictionaryEntry(
+    @PrimaryKey val id: Int,
+    val simplified: String,
+    val traditional: String,
+    val pinyin: String,
+    val definition: String
+)
+
 /** Lightweight Room projection used by Search and Word Details. */
 data class WordLevelTag(
     val simplified: String,

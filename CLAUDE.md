@@ -35,7 +35,7 @@ python scripts/build_prebuilt_db.py --assets-dir app/src/main/assets \
 # add --validate-only to check the existing output
 ```
 
-**The schema is defined in two places:** the Room entities/`AppDatabase` (`data/`) and `MAIN_SCHEMA` in the Python script. They must match exactly, including Room's default index names, or Room schema validation fails. The script writes `PRAGMA user_version` (`ROOM_DATABASE_VERSION`, currently 3), and Room then migrates the copied asset up to `AppDatabase`'s version (currently 4) with the `MIGRATION_*` objects. When you change the schema, update the entities, add a Room migration, update the script's schema/version, and change the CI cache key (`hanzi-room-db-vN`) if the inputs or hashed files do not change.
+**The schema is defined in two places:** the Room entities/`AppDatabase` (`data/`) and `MAIN_SCHEMA` in the Python script. They must match exactly, including Room's default index names, or Room schema validation fails. The script writes `PRAGMA user_version` (`ROOM_DATABASE_VERSION`, currently 3), and Room then migrates the copied asset up to `AppDatabase`'s version (currently 5) with the `MIGRATION_*` objects. When you change the schema, update the entities, add a Room migration, update the script's schema/version, and change the CI cache key (`hanzi-room-db-vN`) if the inputs or hashed files do not change.
 
 `AppDatabase` uses `fallbackToDestructiveMigration()`, so a missing migration silently wipes user lists. Always add one.
 
@@ -45,12 +45,13 @@ python scripts/build_prebuilt_db.py --assets-dir app/src/main/assets \
 - prebuilt DB present: check row counts only
 - prebuilt DB missing (local builds without the pipeline): `AssetParser` slowly parses `dictionary.txt`/`graphics.txt` on the device as a development fallback
 - curriculum tables empty (an upgraded install): `ATTACH` the metadata DB and copy it with SQL
+- `dictionary_entries` empty (an upgraded install): copy the prebuilt asset to cache, `ATTACH` it and copy that table with SQL
 
 Bump `CURRENT_INIT_VERSION` when existing installs must run init again.
 
 ## Architecture
 
-- `data/`: Room entities (`HanziCharacter`, `HanziGraphics` with raw MakeMeAHanzi JSON, `PracticeList`/`ListItem`, `HanziWordForm` for simplified↔traditional, `VocabularyEntry` for HSK/TOCFL levels, and `StudyListBinding` linking a curriculum level to an auto-created list). There is one `HanziDao`.
+- `data/`: Room entities (`HanziCharacter`, `HanziGraphics` with raw MakeMeAHanzi JSON, `PracticeList`/`ListItem`, `HanziWordForm` for simplified↔traditional, `VocabularyEntry` for HSK/TOCFL levels, `DictionaryEntry` with every CC-CEDICT line unmerged (`hanzi_characters` keeps only one row per simplified form, so the last pronunciation wins there; Word Details fuses `dictionary_entries` by pronunciation via `utils/DictionaryReadings`), and `StudyListBinding` linking a curriculum level to an auto-created list). There is one `HanziDao`.
 - `ui/`: all Compose screens. Navigation does **not** use Navigation-Compose. `HanziWritingApp()` in `MainScreen.kt` keeps routing in `remember` state (`wordBackStack`, `practiceCharacter`, `practiceListId`, `listContentsId`, `customPracticeItems`) and derives a `displayState` from it. The three top-level tabs switch only by tapping the bottom bar (`currentScreen`); there is deliberately no swipe/pager, because the pager stuttered on first use. The Lists screen lays its cards out itself (custom `Layout`, not `LazyColumn`/`animateItemPlacement`) and animates them to slots computed by `utils/ListReorder`, which is unit tested. Search, Lists and List Contents state (items, scroll position) is hoisted there so it survives drill-down. The list display order is kept separately in SharedPreferences (`hanzi_list_order`).
 - Practice flow: `PracticeViewModel` runs a sequence of `PracticePhase` steps whose clues fade out: watch and trace, guided trace, trace, structure quiz, faint outline, recall with delayed hints, memory with no hints, and an end-of-session `REVIEW` in one-character-at-a-time mode. The step order is computed from sort keys at every move, so characters that finish loading or are skipped never corrupt the position. The structure quiz runs only when `isStructureQuizUsable` accepts the decomposition (no `？`, no `⿻`, exact parse, every component owns a stroke). Both practice settings default to on (`PracticePreferences.*_DEFAULT`). Stroke drawing is in `HanziCanvas`/`AnimationCanvas`, and `utils/StrokeEvaluator` matches strokes. Success counts are stored in `ProgressStore` (SharedPreferences).
 - `utils/`: `IdsParser` (character decomposition), `PinyinUtils`, `HanziTransform`, plus the diagnostics stack.

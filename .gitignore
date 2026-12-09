@@ -12,3 +12,6 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Python
+__pycache__/
