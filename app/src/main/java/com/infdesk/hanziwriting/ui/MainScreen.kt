@@ -165,8 +165,8 @@ fun HanziWritingApp() {
     val searchResultsListState = rememberLazyListState()
     // Keep Lists scroll position alive while List Contents is displayed.
     val listsScrollState = rememberScrollState()
-    // Settings scroll position survives switching tabs and opening other pages.
-    val settingsScrollState = rememberScrollState()
+    // Child page opened from Settings: "Options" or "About".
+    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
     val currentWord = wordBackStack.lastOrNull()
     val displayState = when {
         customPracticeItems != null -> "CustomListPractice"
@@ -176,6 +176,7 @@ fun HanziWritingApp() {
         // Popping its wordBackStack returns to the still-selected list.
         currentWord != null -> "WordPage"
         listContentsId != null -> "ListContents"
+        settingsPage != null -> "Settings$settingsPage"
         else -> currentScreen.name
     }
     LaunchedEffect(displayState) {
@@ -230,6 +231,7 @@ fun HanziWritingApp() {
                                 listContentsId = null
                                 selectedListItems = emptySet()
                                 customPracticeItems = null
+                                settingsPage = null
                             }
                         )
                     }
@@ -291,10 +293,13 @@ fun HanziWritingApp() {
                         )
                         Screen.Settings -> SettingsScreen(
                             onListsChanged = { scope.launch { reloadLists() } },
-                            scrollState = settingsScrollState
+                            onOptionsClick = { settingsPage = "Options" },
+                            onAboutClick = { settingsPage = "About" }
                         )
                     }
                 }
+                "SettingsOptions" -> OptionsScreen(onBackClick = { settingsPage = null })
+                "SettingsAbout" -> AboutScreen(onBackClick = { settingsPage = null })
                 "WordPage" -> WordPage(
                     word = currentWord.orEmpty(),
                     onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
