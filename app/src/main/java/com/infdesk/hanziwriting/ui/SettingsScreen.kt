@@ -3,7 +3,10 @@ package com.infdesk.hanziwriting.ui
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.FileDownload
@@ -12,10 +15,17 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonArray
@@ -247,13 +257,37 @@ fun SettingsScreen(
 
     FitOrScrollColumn(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineLarge)
-        Text(
-            "Back up your study lists and add curriculum levels.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 5.dp)
-        )
-        Spacer(modifier = Modifier.height(16.dp))
+        // The open space above the controls holds a motto, centred in it.
+        Spacer(modifier = Modifier.weight(1f).heightIn(min = 16.dp))
+        PracticeMotto()
+        Spacer(modifier = Modifier.weight(1f).heightIn(min = 16.dp))
+        // Everything below stays at the bottom, within thumb reach.
+        VocabularyListsSetting(dao = dao, onListsChanged = onListsChanged)
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            FilledTonalButton(
+                onClick = onOptionsClick,
+                modifier = Modifier.weight(1f).height(50.dp),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Options")
+            }
+            FilledTonalButton(
+                onClick = onAboutClick,
+                modifier = Modifier.weight(1f).height(50.dp),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("About")
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
@@ -308,49 +342,94 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Export debug report", style = MaterialTheme.typography.labelMedium)
                 }
-            }
-        }
-        statusMessage?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (it.startsWith("Import failed") || it.startsWith("Export failed") ||
-                    it.startsWith("Couldn't")
-                ) {
-                    MaterialTheme.colorScheme.error
-                } else MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
-            )
-        }
-        // Everything below stays at the bottom, within thumb reach.
-        Spacer(modifier = Modifier.weight(1f).heightIn(min = 16.dp))
-        VocabularyListsSetting(dao = dao, onListsChanged = onListsChanged)
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            FilledTonalButton(
-                onClick = onOptionsClick,
-                modifier = Modifier.weight(1f).height(50.dp),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Options")
-            }
-            FilledTonalButton(
-                onClick = onAboutClick,
-                modifier = Modifier.weight(1f).height(50.dp),
-                shape = MaterialTheme.shapes.large
-            ) {
-                Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("About")
+                statusMessage?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (it.startsWith("Import failed") || it.startsWith("Export failed") ||
+                            it.startsWith("Couldn't")
+                        ) {
+                            MaterialTheme.colorScheme.error
+                        } else MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    )
+                }
             }
         }
     }
 }
+
+/**
+ * The opening line of the Analects: "To learn, and to practise it in due
+ * time: is that not a joy?" 习 (習 in its old form) pictures a young bird
+ * beating its wings again and again, so the seal carries 習.
+ */
+@Composable
+private fun PracticeMotto() {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // A red seal (印章), as stamped on calligraphy.
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(SealRed)
+                .padding(4.dp)
+                .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(7.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "習",
+                color = Color.White,
+                fontSize = 30.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            "学而时习之",
+            style = MaterialTheme.typography.headlineMedium,
+            fontFamily = FontFamily.Serif,
+            letterSpacing = 6.sp,
+            color = colors.onSurface
+        )
+        Text(
+            "不亦说乎",
+            style = MaterialTheme.typography.headlineMedium,
+            fontFamily = FontFamily.Serif,
+            letterSpacing = 6.sp,
+            color = colors.onSurface,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            "xué ér shí xí zhī, bù yì yuè hū",
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.primary,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            "To learn and to practise it in due time — is that not a joy?",
+            style = MaterialTheme.typography.bodySmall,
+            fontStyle = FontStyle.Italic,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp, start = 12.dp, end = 12.dp)
+        )
+        Text(
+            "Confucius, Analects 1.1",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.outline,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+    }
+}
+
+private val SealRed = Color(0xFFB7312C)
 
 private val CompactButtonPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
