@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -80,15 +81,33 @@ fun VocabularyListsSetting(dao: HanziDao, onListsChanged: () -> Unit = {}) {
         color = MaterialTheme.colorScheme.surfaceVariant,
         tonalElevation = 1.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-            Text("Vocabulary study lists", style = MaterialTheme.typography.titleSmall)
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                "Add or remove complete curriculum levels from My Lists.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+            // The count shares the title's line to keep the card short.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Vocabulary study lists",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                val selectedCount = bindings.size
+                if (status != null) {
+                    Text(
+                        status.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (selectedCount > 0) {
+                    Text(
+                        "$selectedCount added",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -96,29 +115,13 @@ fun VocabularyListsSetting(dao: HanziDao, onListsChanged: () -> Unit = {}) {
                 OutlinedButton(
                     onClick = { showLevelPicker(SOURCE_HSK) },
                     enabled = !isSaving,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).height(40.dp)
                 ) { Text("HSK 3.0") }
                 OutlinedButton(
                     onClick = { showLevelPicker(SOURCE_TOCFL) },
                     enabled = !isSaving,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).height(40.dp)
                 ) { Text("TOCFL") }
-            }
-            val selectedCount = bindings.size
-            if (status != null) {
-                Text(
-                    status.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-            } else if (selectedCount > 0) {
-                Text(
-                    "$selectedCount curriculum list(s) added",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
             }
         }
     }
@@ -222,7 +225,7 @@ fun VocabularyListsSetting(dao: HanziDao, onListsChanged: () -> Unit = {}) {
                                     }
                                 }
                                 refreshBindings()
-                                status = "Updated $sourceTitle study lists."
+                                status = "$sourceTitle updated"
                                 activeSource = null
                             } catch (failure: Exception) {
                                 error = failure.localizedMessage ?: "Couldn't update the selected levels."

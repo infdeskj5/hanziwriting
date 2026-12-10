@@ -478,6 +478,7 @@ private fun StrokeAnimationTile(
                     showGuide = true,
                     useSvgFill = true,
                     frameDelayMs = 33,
+                    canvasSize = STROKE_TILE_SIZE,
                     onComplete = {}
                 )
             } else if (!loaded) {

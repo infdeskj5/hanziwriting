@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.PathParser
 import com.infdesk.hanziwriting.utils.DebugLog
@@ -234,6 +235,9 @@ fun AnimationCanvas(
     showGuide: Boolean = true,
     useSvgFill: Boolean = true,
     frameDelayMs: Int = 16,
+    // The glyph is drawn into a bitmap of this size, so it must match the
+    // size given in [modifier].
+    canvasSize: Dp = 100.dp,
     onComplete: () -> Unit = {}
 ) {
     val density = LocalDensity.current
@@ -244,7 +248,7 @@ fun AnimationCanvas(
         Diagnostics.anim.incrementAndGet()
         onDispose { Diagnostics.anim.decrementAndGet() }
     }
-    val canvasSizePx = with(density) { 100.dp.toPx() }
+    val canvasSizePx = with(density) { canvasSize.toPx() }
     val bitmapSize = ceil(canvasSizePx).toInt().coerceAtLeast(1)
     val prepared = remember(medians, strokes, canvasSizePx) {
         // Preparation (SVG parsing + PathMeasure sampling) runs during

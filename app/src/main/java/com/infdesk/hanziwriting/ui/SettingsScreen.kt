@@ -261,7 +261,7 @@ fun SettingsScreen(
         Text("Settings", style = MaterialTheme.typography.headlineLarge)
         // The motto takes only the space the controls leave over, so it can
         // never make the page scroll.
-        FittedToSpace(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp)) {
+        FittedToSpace(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp)) {
             PracticeMotto()
         }
         // Everything below stays at the bottom, within thumb reach.
@@ -273,7 +273,7 @@ fun SettingsScreen(
         ) {
             FilledTonalButton(
                 onClick = onOptionsClick,
-                modifier = Modifier.weight(1f).height(50.dp),
+                modifier = Modifier.weight(1f).height(44.dp),
                 shape = MaterialTheme.shapes.large
             ) {
                 Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -282,7 +282,7 @@ fun SettingsScreen(
             }
             FilledTonalButton(
                 onClick = onAboutClick,
-                modifier = Modifier.weight(1f).height(50.dp),
+                modifier = Modifier.weight(1f).height(44.dp),
                 shape = MaterialTheme.shapes.large
             ) {
                 Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -297,15 +297,9 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.surfaceVariant,
             tonalElevation = 1.dp
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
                 Text("Backup", style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    "Save your lists to a file, or restore them from one.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -334,11 +328,11 @@ fun SettingsScreen(
                         Text("Export")
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 TextButton(
                     onClick = { exportDebugReport() },
                     enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth().height(36.dp),
+                    modifier = Modifier.fillMaxWidth().height(34.dp),
                     contentPadding = CompactButtonPadding
                 ) {
                     Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -405,32 +399,32 @@ private fun PracticeMotto() {
         // A red seal (印章), as stamped on calligraphy.
         Box(
             modifier = Modifier
-                .size(54.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .size(68.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(SealRed)
                 .padding(4.dp)
-                .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(7.dp)),
+                .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 "習",
                 color = Color.White,
-                fontSize = 30.sp,
+                fontSize = 38.sp,
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold
             )
         }
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         Text(
             "学而时习之",
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.headlineLarge,
             fontFamily = FontFamily.Serif,
             letterSpacing = 6.sp,
             color = colors.onSurface
         )
         Text(
             "不亦说乎",
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.headlineLarge,
             fontFamily = FontFamily.Serif,
             letterSpacing = 6.sp,
             color = colors.onSurface,
@@ -439,13 +433,13 @@ private fun PracticeMotto() {
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             "xué ér shí xí zhī, bù yì yuè hū",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyLarge,
             color = colors.primary,
             textAlign = TextAlign.Center
         )
         Text(
             "To learn and to practise it in due time — is that not a joy?",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             fontStyle = FontStyle.Italic,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
