@@ -19,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -257,10 +259,11 @@ fun SettingsScreen(
 
     FitOrScrollColumn(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineLarge)
-        // The open space above the controls holds a motto, centred in it.
-        Spacer(modifier = Modifier.weight(1f).heightIn(min = 16.dp))
-        PracticeMotto()
-        Spacer(modifier = Modifier.weight(1f).heightIn(min = 16.dp))
+        // The motto takes only the space the controls leave over, so it can
+        // never make the page scroll.
+        FittedToSpace(modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp)) {
+            PracticeMotto()
+        }
         // Everything below stays at the bottom, within thumb reach.
         VocabularyListsSetting(dao = dao, onListsChanged = onListsChanged)
         Spacer(modifier = Modifier.height(10.dp))
@@ -354,6 +357,33 @@ fun SettingsScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Centres [content] in the space it is given, shrinking it uniformly when it
+ * is taller than that space and hiding it when it would be too small to read.
+ */
+@Composable
+private fun FittedToSpace(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val placeable = measurables.first().measure(
+            constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity)
+        )
+        val width = constraints.maxWidth
+        val height = if (constraints.hasBoundedHeight) constraints.maxHeight else placeable.height
+        val scale = if (placeable.height > height) height.toFloat() / placeable.height else 1f
+        layout(width, height) {
+            if (scale >= 0.45f) {
+                placeable.placeWithLayer(
+                    x = (width - placeable.width) / 2,
+                    y = (height - placeable.height) / 2
+                ) {
+                    scaleX = scale
+                    scaleY = scale
                 }
             }
         }

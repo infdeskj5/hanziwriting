@@ -312,12 +312,15 @@ fun WordPage(
                     }
                     if (components.isNotEmpty()) {
                         item(key = "word-components") {
-                            Column {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 Text("Components", style = MaterialTheme.typography.titleMedium)
                                 Spacer(modifier = Modifier.height(8.dp))
                                 FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                                 ) {
                                     components.forEach { component ->
                                         AssistChip(
@@ -330,7 +333,10 @@ fun WordPage(
                         }
                     }
                     item(key = "simplified-stroke-order") {
-                        Column {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text("Stroke Order", style = MaterialTheme.typography.titleMedium)
                             Spacer(modifier = Modifier.height(8.dp))
                             StrokeAnimationStrip(
@@ -342,13 +348,21 @@ fun WordPage(
                     }
                     if (alternateForms.isNotEmpty()) {
                         item(key = "alternate-script-heading") {
-                            Text(alternateSectionTitle, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                alternateSectionTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                         itemsIndexed(
                             alternateForms,
                             key = { index, alternateWord -> "alternate-$index-$alternateWord" }
                         ) { _, alternateWord ->
-                            Column {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 if (alternateForms.size > 1) {
                                     Text(
                                         alternateWord,
@@ -403,7 +417,11 @@ private fun StrokeAnimationStrip(
 ) {
     val dao = remember { AppDatabase.getDatabase(context).hanziDao() }
     val glyphs = remember(text) { text.mapIndexed { index, character -> index to character.toString() } }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Centred like the summary card; a long word scrolls sideways.
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+    ) {
         itemsIndexed(glyphs, key = { _, glyph -> "${glyph.first}:${glyph.second}" }) { _, glyph ->
             StrokeAnimationTile(
                 character = glyph.second,
@@ -440,13 +458,13 @@ private fun StrokeAnimationTile(
 
     Column(
         modifier = Modifier
-            .width(112.dp)
+            .width(STROKE_TILE_SIZE + 12.dp)
             .clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(character, style = MaterialTheme.typography.titleMedium)
         Box(
-            modifier = Modifier.size(100.dp),
+            modifier = Modifier.size(STROKE_TILE_SIZE),
             contentAlignment = Alignment.Center
         ) {
             val data = animationData
@@ -454,7 +472,7 @@ private fun StrokeAnimationTile(
                 AnimationCanvas(
                     medians = data.medians,
                     strokes = data.strokes,
-                    modifier = Modifier.size(100.dp),
+                    modifier = Modifier.size(STROKE_TILE_SIZE),
                     autoPlay = true,
                     loop = true,
                     showGuide = true,
@@ -468,3 +486,6 @@ private fun StrokeAnimationTile(
         }
     }
 }
+
+/** Two tiles side by side still fit a 360dp-wide phone. */
+private val STROKE_TILE_SIZE = 140.dp
