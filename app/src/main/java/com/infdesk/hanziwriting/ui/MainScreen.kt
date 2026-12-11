@@ -146,6 +146,10 @@ fun HanziWritingApp() {
     // standard Material navigation. There is no horizontal swiping.
     var currentScreen by rememberSaveable { mutableStateOf(Screen.Search) }
     var wordBackStack by remember { mutableStateOf<List<String>>(emptyList()) }
+    // One scroll position per Word Details page in wordBackStack (same index),
+    // so going back from a component restores where the user was. A plain
+    // list: it is only synced to the stack's depth during composition.
+    val wordScrollStates = remember { ArrayList<LazyListState>() }
     var practiceCharacter by remember { mutableStateOf<String?>(null) }
     var practiceListId by remember { mutableStateOf<Int?>(null) }
     var listContentsId by remember { mutableStateOf<Int?>(null) }
@@ -168,6 +172,8 @@ fun HanziWritingApp() {
     // Child page opened from Settings: "Options" or "About".
     var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
     val currentWord = wordBackStack.lastOrNull()
+    // Leaving Word Details entirely forgets its scroll positions.
+    if (wordBackStack.isEmpty()) wordScrollStates.clear()
     val displayState = when {
         customPracticeItems != null -> "CustomListPractice"
         practiceListId != null -> "ListPractice"
@@ -302,6 +308,7 @@ fun HanziWritingApp() {
                 "SettingsAbout" -> AboutScreen(onBackClick = { settingsPage = null })
                 "WordPage" -> WordPage(
                     word = currentWord.orEmpty(),
+                    listState = wordScrollStates.syncedTo(wordBackStack.size).last(),
                     onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
                     onComponentClick = { comp -> wordBackStack = wordBackStack + comp },
                     onPracticeClick = { practiceCharacter = it }
@@ -369,4 +376,12 @@ fun HanziWritingApp() {
             }
         }
     }
+}
+
+/** Keeps exactly [depth] scroll states: drops those of popped pages and adds
+ * fresh ones for pushed pages. */
+private fun ArrayList<LazyListState>.syncedTo(depth: Int): ArrayList<LazyListState> {
+    while (size > depth) removeAt(lastIndex)
+    while (size < depth) add(LazyListState())
+    return this
 }

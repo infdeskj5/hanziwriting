@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,7 @@ private fun parseStrokeAnimationData(rawJson: String): StrokeAnimationData? = ru
 @Composable
 fun WordPage(
     word: String,
+    listState: LazyListState,
     onBackClick: () -> Unit,
     onComponentClick: (String) -> Unit,
     onPracticeClick: (String) -> Unit
@@ -198,6 +200,7 @@ fun WordPage(
                 }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
                     contentPadding = PaddingValues(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {
