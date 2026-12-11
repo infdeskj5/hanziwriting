@@ -5,6 +5,9 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 
+/** Search results shown at most; the list stays smooth at this size. */
+const val SEARCH_RESULT_LIMIT = 300
+
 @Dao
 interface HanziDao {
     @Query("SELECT * FROM hanzi_characters WHERE character = :query OR pinyin LIKE :query OR definition LIKE :query LIMIT 50")
@@ -15,20 +18,50 @@ interface HanziDao {
 
     /** Robust substring search used by SearchScreen. This does not depend on the
      * optional script-conversion tables, so a missing vocabulary metadata import
-     * can never suppress ordinary Hanzi/pinyin/English results. Tone digits are
-     * ignored for pinyin matching, allowing both ni3 and ni to match. */
+     * can never suppress ordinary Hanzi/pinyin/English results. Tone digits and
+     * spaces are ignored for pinyin matching, so ni3, ni, "zhi xu" and "zhixu"
+     * all match. Curriculum words come first from [searchVocabularyForSearch];
+     * SearchScreen merges the two. */
     @Query("""
         SELECT * FROM hanzi_characters
         WHERE character LIKE '%' || :query || '%'
-           OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(pinyin), '1', ''), '2', ''), '3', ''), '4', ''), '5', '')
-              LIKE '%' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(:query), '1', ''), '2', ''), '3', ''), '4', ''), '5', '') || '%'
+           OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(pinyin), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '')
+              LIKE '%' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(:query), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '') || '%'
            OR LOWER(definition) LIKE '%' || LOWER(:query) || '%'
         ORDER BY CASE WHEN character = :query THEN 0 ELSE 1 END,
-                 CASE WHEN LOWER(pinyin) = LOWER(:query) THEN 0 ELSE 1 END,
+                 CASE WHEN REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(pinyin), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '') = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(:query), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '') THEN 0 ELSE 1 END,
+                 LENGTH(character),
                  character
-        LIMIT 50
+        LIMIT $SEARCH_RESULT_LIMIT
     """)
     suspend fun searchHanziForSearch(query: String): List<HanziCharacter>
+
+    /** The same match as [searchHanziForSearch], limited to HSK/TOCFL words and
+     * ordered by their lowest level on one scale (HSK 1 = TOCFL Novice 1 ... HSK
+     * 7-9 = TOCFL 5). It scans only the curriculum table (~20k rows), which is
+     * much cheaper than ranking every dictionary match. */
+    @Query("""
+        SELECT h.* FROM vocabulary_entries v
+        JOIN hanzi_characters h ON h.character IN (v.simplified, v.traditional)
+        WHERE h.character LIKE '%' || :query || '%'
+           OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(h.pinyin), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '')
+              LIKE '%' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(:query), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '') || '%'
+           OR LOWER(h.definition) LIKE '%' || LOWER(:query) || '%'
+        GROUP BY h.character
+        ORDER BY CASE WHEN h.character = :query THEN 0 ELSE 1 END,
+                 MIN(CASE WHEN v.source = 'HSK'
+                          THEN CASE v.level WHEN '7-9' THEN 6 ELSE CAST(v.level AS INTEGER) - 1 END
+                          ELSE CASE v.level WHEN 'N1' THEN 0 WHEN 'N2' THEN 1 ELSE CAST(v.level AS INTEGER) + 1 END END),
+                 CASE WHEN REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(h.pinyin), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '') = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(:query), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), ' ', '') THEN 0 ELSE 1 END,
+                 LENGTH(h.character),
+                 h.character
+        LIMIT $SEARCH_RESULT_LIMIT
+    """)
+    suspend fun searchVocabularyForSearch(query: String): List<HanziCharacter>
+
+    /** Every HSK/TOCFL level of [words], for ordering Hanzi search results. */
+    @Query("SELECT simplified, traditional, source, level FROM vocabulary_entries WHERE simplified IN (:words) OR traditional IN (:words)")
+    suspend fun getVocabularyLevelsForWords(words: List<String>): List<VocabularyLevelTag>
 
     @Query("SELECT * FROM hanzi_characters WHERE character = :character LIMIT 1")
     suspend fun getCharacterExact(character: String): HanziCharacter?

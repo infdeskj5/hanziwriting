@@ -23,9 +23,13 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.infdesk.hanziwriting.data.AppDatabase
 import com.infdesk.hanziwriting.data.HanziCharacter
+import com.infdesk.hanziwriting.data.HanziDao
+import com.infdesk.hanziwriting.data.SEARCH_RESULT_LIMIT
+import com.infdesk.hanziwriting.utils.VocabularyRank
 import com.infdesk.hanziwriting.utils.PinyinUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -39,6 +43,45 @@ private data class SearchOutcome(
     val results: List<HanziCharacter>,
     val displayWords: Map<String, String>
 )
+
+/** Curriculum matches first (already ordered by level), then other dictionary
+ * matches, at most [SEARCH_RESULT_LIMIT] in all. */
+private suspend fun searchRanked(dao: HanziDao, query: String): List<HanziCharacter> {
+    val curriculum = dao.searchVocabularyForSearch(query)
+    val listed = curriculum.mapTo(HashSet()) { it.character }
+    val others = dao.searchHanziForSearch(query).filter { it.character !in listed }
+    return (curriculum + others).take(SEARCH_RESULT_LIMIT)
+}
+
+/** Orders Hanzi-input results: the searched word, then HSK/TOCFL levels from
+ * the lowest, then characters in neither list. */
+private suspend fun rankByLevel(
+    dao: HanziDao,
+    results: List<HanziCharacter>,
+    first: (HanziCharacter) -> Boolean
+): List<HanziCharacter> {
+    if (results.size < 2) return results
+    val ranks = HashMap<String, Int>()
+    results.map { it.character }.distinct().chunked(400).forEach { chunk ->
+        dao.getVocabularyLevelsForWords(chunk).forEach { tag ->
+            val rank = VocabularyRank.of(tag.source, tag.level)
+            for (form in listOf(tag.simplified, tag.traditional)) {
+                if (form in chunk) ranks[form] = minOf(ranks[form] ?: rank, rank)
+            }
+        }
+    }
+    return VocabularyRank.order(results, { ranks[it.character] ?: VocabularyRank.UNLISTED }, first)
+}
+
+/** Long words and idioms are cut after this many characters on result cards,
+ * so the word never squeezes out the pinyin and definition. */
+private const val RESULT_WORD_MAX_CHARS = 4
+
+private fun shortenForCard(word: String): String {
+    val count = word.codePointCount(0, word.length)
+    if (count <= RESULT_WORD_MAX_CHARS) return word
+    return word.substring(0, word.offsetByCodePoints(0, RESULT_WORD_MAX_CHARS)) + "…"
+}
 
 @Composable
 fun SearchScreen(
@@ -150,13 +193,16 @@ fun SearchScreen(
                     // only when no exact word or component exists.
                     if (matches.isEmpty()) {
                         for (form in queryForms) {
-                            dao.searchHanziForSearch(form).forEach {
+                            searchRanked(dao, form).forEach {
                                 matches[it.character] = it
                             }
                         }
                     }
-                    val ordered = matches.values
-                        .sortedBy { it.character !in queryForms }
+                    val ordered = rankByLevel(
+                        dao,
+                        matches.values.toList(),
+                        first = { it.character in queryForms }
+                    )
                     SearchOutcome(
                         results = ordered,
                         displayWords = convertedForms.associateWith { query }
@@ -165,7 +211,7 @@ fun SearchScreen(
                     // Pinyin and English retain the existing flexible substring
                     // search, but execute one combined dictionary query.
                     SearchOutcome(
-                        results = dao.searchHanziForSearch(query),
+                        results = searchRanked(dao, query),
                         displayWords = emptyMap()
                     )
                 }
@@ -399,22 +445,26 @@ fun HanziResultItem(
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = displayWord,
+                    text = shortenForCard(displayWord),
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
                     modifier = Modifier.padding(end = 16.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = PinyinUtils.convertToToneMarks(character.pinyin),
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     HskLevelChips(hskLevels, modifier = Modifier.padding(top = 6.dp))
                     Text(
                         text = character.definition,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (character.radical.isNotBlank()) {
                         Text(

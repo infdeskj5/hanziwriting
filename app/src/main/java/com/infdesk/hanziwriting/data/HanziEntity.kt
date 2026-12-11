@@ -99,6 +99,13 @@ data class DictionaryEntry(
 )
 
 /** Lightweight Room projection used by Search and Word Details. */
+data class VocabularyLevelTag(
+    val simplified: String,
+    val traditional: String,
+    val source: String,
+    val level: String
+)
+
 data class WordLevelTag(
     val simplified: String,
     val traditional: String,
