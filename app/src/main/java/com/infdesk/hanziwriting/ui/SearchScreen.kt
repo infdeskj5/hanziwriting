@@ -316,11 +316,14 @@ fun SearchScreen(
     }
 
     val isSearching = searchInProgress
-    // Normal (non-reversed) LazyColumn + reversed data + bottom alignment, the same
-    // pattern ListsScreen uses: on Compose 1.6.x a reverseLayout list only
-    // bottom-anchors content that fills the viewport (a single result card was
-    // placed at the top), and its mirrored placement path is slower for long lists.
-    val visualResults = remember(searchResults) { searchResults.asReversed() }
+    // The results list is anchored to its BOTTOM edge (reverseLayout: index 0,
+    // the best match, sits just above the search field). Its scroll position is
+    // measured from the bottom, so when the keyboard opens or closes, or the page
+    // comes back from Word Details at a different height, the bottom cards stay
+    // put and the list moves up and down with the keyboard. A top-anchored list
+    // kept its top fixed instead, leaving the bottom slightly hidden.
+    // reverseLayout needs Alignment.Bottom in the arrangement: plain
+    // spacedBy(10.dp) put a lone result card at the top on Compose 1.6.
 
     Column(
         modifier = Modifier
@@ -408,9 +411,10 @@ fun SearchScreen(
                         state = resultsListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(vertical = 4.dp),
+                        reverseLayout = true,
                         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)
                     ) {
-                        items(visualResults, key = { it.character }) { character ->
+                        items(searchResults, key = { it.character }) { character ->
                             val displayWord = displayWords[character.character] ?: character.character
                             HanziResultItem(
                                 character = character,

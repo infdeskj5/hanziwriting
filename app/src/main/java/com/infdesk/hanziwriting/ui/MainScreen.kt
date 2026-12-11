@@ -165,8 +165,10 @@ fun HanziWritingApp() {
     // Search state lives above SearchScreen so opening Word Details does not discard
     // the completed query, results, or the user's scroll position.
     var completedSearchQuery by remember { mutableStateOf("") }
-    // Replaced for every new result set, already positioned on the last item,
-    // so the list's very first frame shows the bottom with no scroll at all.
+    // Replaced for every new result set. The list is bottom-anchored
+    // (reverseLayout), so a fresh state shows the bottom from the first frame
+    // with no scrolling, and the kept state survives Word Details and the
+    // keyboard opening or closing.
     var searchResultsListState by remember { mutableStateOf(LazyListState()) }
     // Keep Lists scroll position alive while List Contents is displayed.
     val listsScrollState = rememberScrollState()
@@ -275,9 +277,7 @@ fun HanziWritingApp() {
                             onSearchQueryChange = { searchQuery = it },
                             searchResults = searchResults,
                             onResultsChange = {
-                                searchResultsListState = LazyListState(
-                                    firstVisibleItemIndex = (it.size - 1).coerceAtLeast(0)
-                                )
+                                searchResultsListState = LazyListState()
                                 searchResults = it
                             },
                             completedSearchQuery = completedSearchQuery,
