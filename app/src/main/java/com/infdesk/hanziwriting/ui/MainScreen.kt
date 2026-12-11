@@ -188,12 +188,26 @@ fun HanziWritingApp() {
         settingsPage != null -> "Settings$settingsPage"
         else -> currentScreen.name
     }
+    // Read the system navigation-bar inset here, in a composable that is always
+    // on screen. Compose only tracks window insets while something reads them:
+    // before, the bottom bar (top-level tabs) and the child-page padding were
+    // the only readers, so every switch between them briefly stopped and
+    // restarted tracking, and the first frame after a switch could use a
+    // different inset (the page jumped up for one frame on returning to Search).
+    val systemNavigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val latestNavigationBottom by rememberUpdatedState(systemNavigationBottom)
     LaunchedEffect(displayState) {
         DebugLog.d("Route", "display=$displayState")
         // Any route can create a list (Add to List dialogs, Settings), so refresh
         // the small list table whenever Lists becomes visible. Unchanged data is
         // structurally equal, so it causes no recomposition or scroll change.
         if (displayState == "Lists") reloadLists()
+        // Measurement only: the inset on the first frames after a page change,
+        // to confirm it stays constant across navigation.
+        repeat(3) { frame ->
+            withFrameNanos { }
+            DebugLog.d("Insets", "display=$displayState frame=$frame navBottom=$latestNavigationBottom")
+        }
     }
     val isTopLevel = displayState == "Search" || displayState == "Lists" || displayState == "Settings"
     // Back from Lists or Settings returns to Search instead of leaving the app.
@@ -261,7 +275,7 @@ fun HanziWritingApp() {
             } else {
                 // No app NavigationBar on child pages, but the Android system
                 // navigation area must still remain unobstructed.
-                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                systemNavigationBottom
             }
         )
         // Deliberately switch pages directly instead of Crossfade. Crossfade keeps
