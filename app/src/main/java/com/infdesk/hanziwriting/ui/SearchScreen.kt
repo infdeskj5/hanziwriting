@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -73,6 +74,14 @@ private suspend fun rankByLevel(
     return VocabularyRank.order(results, { ranks[it.character] ?: VocabularyRank.UNLISTED }, first)
 }
 
+/** Shows the very end of the list. scrollToItem alone aligns the last card's
+ * top and can stop short of the true bottom edge (content padding, a card
+ * that is taller than estimated), so scroll past it and let the list clamp. */
+private suspend fun LazyListState.scrollToBottom(lastIndex: Int) {
+    scrollToItem(lastIndex, 0)
+    scrollBy(100_000f)
+}
+
 /** Long words and idioms are cut after this many characters on result cards,
  * so the word never squeezes out the pinyin and definition. */
 private const val RESULT_WORD_MAX_CHARS = 4
@@ -104,6 +113,10 @@ fun SearchScreen(
     var itemToAdd by remember { mutableStateOf<String?>(null) }
     var displayWords by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hskLevelsByWord by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    // Set by a finished search. The HSK chips load after the first scroll and
+    // make cards taller, which would leave the list slightly above the bottom,
+    // so it is pinned to the bottom again once they are drawn.
+    var pinToBottomAfterLabels by remember { mutableStateOf(false) }
 
     // Track loading independently of the parent query-completion marker. A failed
     // or interrupted query must never leave the UI displaying "Searching…" forever.
@@ -224,6 +237,7 @@ fun SearchScreen(
                 android.util.Log.w("HanziSearch", "Search timed out for: $query")
             } else {
                 displayWords = outcome.displayWords
+                pinToBottomAfterLabels = outcome.results.isNotEmpty()
                 onResultsChange(outcome.results)
                 markQueryCompleted = true
             }
@@ -239,7 +253,7 @@ fun SearchScreen(
                 // result (original index 0) flush against the bottom for both
                 // one-card and full-page result sets. Bounded for safety.
                 val bottomIndex = outcome.results.size - 1
-                withTimeoutOrNull(1_000L) { resultsListState.scrollToItem(bottomIndex, 0) }
+                withTimeoutOrNull(1_000L) { resultsListState.scrollToBottom(bottomIndex) }
             }
         } catch (cancelled: CancellationException) {
             // A newer query or navigation cancelled this one. Do not mark it
@@ -277,6 +291,13 @@ fun SearchScreen(
                     }
                 }
                 hskLevelsByWord = levelsByForm.mapValues { (_, levels) -> levels.toList() }
+                if (pinToBottomAfterLabels) {
+                    pinToBottomAfterLabels = false
+                    // Let the cards recompose and lay out with their chips first.
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    withTimeoutOrNull(1_000L) { resultsListState.scrollToBottom(searchResults.size - 1) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
