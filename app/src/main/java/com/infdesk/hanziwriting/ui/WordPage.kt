@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -432,13 +433,32 @@ fun WordPage(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                if (alternateForms.size > 1) {
-                                    Text(
-                                        alternateWord,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                // A multi-character word (or one of several forms)
+                                // is shown whole above its tiles; tapping it opens
+                                // that form's own page. A single character's tile
+                                // already does that.
+                                if (alternateWord.codePointCount(0, alternateWord.length) > 1 ||
+                                    alternateForms.size > 1
+                                ) {
+                                    Surface(
+                                        onClick = { onComponentClick(alternateWord) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(alternateWord, style = MaterialTheme.typography.headlineSmall)
+                                            Icon(
+                                                Icons.Default.ChevronRight,
+                                                contentDescription = "Open $alternateWord",
+                                                modifier = Modifier.padding(start = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
                                 }
                                 // Match the regular Stroke Order strip: separate glyph
                                 // tiles, composed only when this section is near the viewport.
