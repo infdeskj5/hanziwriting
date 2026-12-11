@@ -59,6 +59,30 @@ interface HanziDao {
     """)
     suspend fun searchVocabularyForSearch(query: String): List<HanziCharacter>
 
+    /** HSK/TOCFL words that contain [text] (Chinese input), lowest level first. */
+    @Query("""
+        SELECT h.* FROM vocabulary_entries v
+        JOIN hanzi_characters h ON h.character IN (v.simplified, v.traditional)
+        WHERE h.character LIKE '%' || :text || '%'
+        GROUP BY h.character
+        ORDER BY MIN(CASE WHEN v.source = 'HSK'
+                          THEN CASE v.level WHEN '7-9' THEN 6 ELSE CAST(v.level AS INTEGER) - 1 END
+                          ELSE CASE v.level WHEN 'N1' THEN 0 WHEN 'N2' THEN 1 ELSE CAST(v.level AS INTEGER) + 1 END END),
+                 LENGTH(h.character),
+                 h.character
+        LIMIT $SEARCH_RESULT_LIMIT
+    """)
+    suspend fun searchVocabularyContaining(text: String): List<HanziCharacter>
+
+    /** Any dictionary word that contains [text], shortest first. */
+    @Query("""
+        SELECT * FROM hanzi_characters
+        WHERE character LIKE '%' || :text || '%'
+        ORDER BY LENGTH(character), character
+        LIMIT $SEARCH_RESULT_LIMIT
+    """)
+    suspend fun searchContaining(text: String): List<HanziCharacter>
+
     /** Every HSK/TOCFL level of [words], for ordering Hanzi search results. */
     @Query("SELECT simplified, traditional, source, level FROM vocabulary_entries WHERE simplified IN (:words) OR traditional IN (:words)")
     suspend fun getVocabularyLevelsForWords(words: List<String>): List<VocabularyLevelTag>

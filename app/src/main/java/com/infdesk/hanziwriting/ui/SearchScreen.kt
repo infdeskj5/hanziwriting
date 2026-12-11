@@ -180,9 +180,9 @@ fun SearchScreen(
             val query = requestedQuery.trim()
             val outcome = withTimeoutOrNull(20_000L) {
                 if (query.all(::isCjkSearchCharacter)) {
-                    // Chinese-character searches should use the primary-key index,
-                    // not several full-table LIKE scans. Search the exact word and
-                    // then its distinct component characters.
+                    // The exact word and its component characters come from the
+                    // primary-key index; words that contain the query come from
+                    // one LIKE scan of the character column only.
                     val convertedForms: List<String> = try {
                         dao.getSimplifiedForms(query).filter { it != query }
                     } catch (cancelled: CancellationException) {
@@ -202,8 +202,15 @@ fun SearchScreen(
                             }
                         }
                     }
+                    // Words containing the query: curriculum words first, then
+                    // the rest of the dictionary, shortest first.
+                    for (form in queryForms) {
+                        val curriculum = dao.searchVocabularyContaining(form)
+                        curriculum.forEach { matches.putIfAbsent(it.character, it) }
+                        dao.searchContaining(form).forEach { matches.putIfAbsent(it.character, it) }
+                    }
                     // Preserve the former substring-search behavior as a fallback
-                    // only when no exact word or component exists.
+                    // only when nothing contains the query either.
                     if (matches.isEmpty()) {
                         for (form in queryForms) {
                             searchRanked(dao, form).forEach {
@@ -215,7 +222,7 @@ fun SearchScreen(
                         dao,
                         matches.values.toList(),
                         first = { it.character in queryForms }
-                    )
+                    ).take(SEARCH_RESULT_LIMIT)
                     SearchOutcome(
                         results = ordered,
                         displayWords = convertedForms.associateWith { query }
