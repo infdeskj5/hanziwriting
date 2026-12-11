@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -74,13 +73,27 @@ private suspend fun rankByLevel(
     return VocabularyRank.order(results, { ranks[it.character] ?: VocabularyRank.UNLISTED }, first)
 }
 
-/** Shows the very end of the list. scrollToItem alone aligns the last card's
- * top and can stop short of the true bottom edge (content padding, a card
- * that is taller than estimated), so scroll past it and let the list clamp. */
-private suspend fun LazyListState.scrollToBottom(lastIndex: Int) {
-    scrollToItem(lastIndex, 0)
-    scrollBy(100_000f)
+/** HSK chips for [results], keyed by simplified and traditional form. */
+private suspend fun loadHskLabels(
+    dao: HanziDao,
+    results: List<HanziCharacter>
+): Map<String, List<String>> {
+    if (results.isEmpty()) return emptyMap()
+    val tags = dao.getHskLevelsForWords(results.map { it.character }.distinct())
+    val levelsByForm = mutableMapOf<String, MutableSet<String>>()
+    tags.forEach { tag ->
+        levelsByForm.getOrPut(tag.simplified) { mutableSetOf() }.add(tag.level)
+        if (tag.traditional.isNotBlank()) {
+            levelsByForm.getOrPut(tag.traditional) { mutableSetOf() }.add(tag.level)
+        }
+    }
+    return levelsByForm.mapValues { (_, levels) -> levels.toList() }
 }
+
+/** The chips of the last result set, so SearchScreen, recreated when coming
+ * back from Word Details, draws its cards at their final height at once and
+ * the restored scroll position does not shift. */
+private var cachedHskLabels: Pair<List<HanziCharacter>, Map<String, List<String>>>? = null
 
 /** Long words and idioms are cut after this many characters on result cards,
  * so the word never squeezes out the pinyin and definition. */
@@ -112,11 +125,11 @@ fun SearchScreen(
 
     var itemToAdd by remember { mutableStateOf<String?>(null) }
     var displayWords by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var hskLevelsByWord by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
-    // Set by a finished search. The HSK chips load after the first scroll and
-    // make cards taller, which would leave the list slightly above the bottom,
-    // so it is pinned to the bottom again once they are drawn.
-    var pinToBottomAfterLabels by remember { mutableStateOf(false) }
+    var hskLevelsByWord by remember {
+        mutableStateOf(
+            cachedHskLabels?.takeIf { it.first === searchResults }?.second.orEmpty()
+        )
+    }
 
     // Track loading independently of the parent query-completion marker. A failed
     // or interrupted query must never leave the UI displaying "Searching…" forever.
@@ -243,25 +256,27 @@ fun SearchScreen(
                 displayWords = emptyMap()
                 android.util.Log.w("HanziSearch", "Search timed out for: $query")
             } else {
+                // Load the HSK chips before showing the cards, so they are drawn
+                // at their final height in the first frame and nothing moves.
+                val labels = try {
+                    loadHskLabels(dao, outcome.results)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    android.util.Log.w("HanziSearch", "Unable to load HSK labels", error)
+                    emptyMap()
+                }
+                cachedHskLabels = outcome.results to labels
+                hskLevelsByWord = labels
                 displayWords = outcome.displayWords
-                pinToBottomAfterLabels = outcome.results.isNotEmpty()
                 onResultsChange(outcome.results)
                 markQueryCompleted = true
             }
             finished = true
-            // Publish completion BEFORE scrolling so the LazyColumn exists when
-            // the scroll runs (avoids the old "Searching…" deadlock).
+            // The results' list state (MainScreen) already starts on the last
+            // item, so the list opens at the bottom without scrolling.
             searchInProgress = false
             onSearchCompleted(if (markQueryCompleted) requestedQuery else "")
-            if (outcome != null && outcome.results.isNotEmpty()) {
-                // The list is not reverseLayout: the visual order is the reversed
-                // result list, so the bottom edge is the LAST visual index.
-                // scrollToItem clamps to max scroll, which puts the priority
-                // result (original index 0) flush against the bottom for both
-                // one-card and full-page result sets. Bounded for safety.
-                val bottomIndex = outcome.results.size - 1
-                withTimeoutOrNull(1_000L) { resultsListState.scrollToBottom(bottomIndex) }
-            }
         } catch (cancelled: CancellationException) {
             // A newer query or navigation cancelled this one. Do not mark it
             // completed; the active query's own effect will update the screen.
@@ -285,32 +300,18 @@ fun SearchScreen(
     }
 
     LaunchedEffect(searchResults) {
-        if (searchResults.isEmpty()) {
-            hskLevelsByWord = emptyMap()
-        } else {
-            try {
-                val tags = dao.getHskLevelsForWords(searchResults.map { it.character }.distinct())
-                val levelsByForm = mutableMapOf<String, MutableSet<String>>()
-                tags.forEach { tag ->
-                    levelsByForm.getOrPut(tag.simplified) { mutableSetOf() }.add(tag.level)
-                    if (tag.traditional.isNotBlank()) {
-                        levelsByForm.getOrPut(tag.traditional) { mutableSetOf() }.add(tag.level)
-                    }
-                }
-                hskLevelsByWord = levelsByForm.mapValues { (_, levels) -> levels.toList() }
-                if (pinToBottomAfterLabels) {
-                    pinToBottomAfterLabels = false
-                    // Let the cards recompose and lay out with their chips first.
-                    withFrameNanos { }
-                    withFrameNanos { }
-                    withTimeoutOrNull(1_000L) { resultsListState.scrollToBottom(searchResults.size - 1) }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.w("HanziSearch", "Unable to load HSK labels", error)
-                hskLevelsByWord = emptyMap()
-            }
+        val cached = cachedHskLabels
+        if (cached != null && cached.first === searchResults) {
+            hskLevelsByWord = cached.second
+            return@LaunchedEffect
+        }
+        hskLevelsByWord = try {
+            loadHskLabels(dao, searchResults)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("HanziSearch", "Unable to load HSK labels", error)
+            emptyMap()
         }
     }
 

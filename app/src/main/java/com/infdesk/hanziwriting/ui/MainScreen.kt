@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
@@ -166,7 +165,9 @@ fun HanziWritingApp() {
     // Search state lives above SearchScreen so opening Word Details does not discard
     // the completed query, results, or the user's scroll position.
     var completedSearchQuery by remember { mutableStateOf("") }
-    val searchResultsListState = rememberLazyListState()
+    // Replaced for every new result set, already positioned on the last item,
+    // so the list's very first frame shows the bottom with no scroll at all.
+    var searchResultsListState by remember { mutableStateOf(LazyListState()) }
     // Keep Lists scroll position alive while List Contents is displayed.
     val listsScrollState = rememberScrollState()
     // Child page opened from Settings: "Options" or "About".
@@ -273,7 +274,12 @@ fun HanziWritingApp() {
                             searchQuery = searchQuery,
                             onSearchQueryChange = { searchQuery = it },
                             searchResults = searchResults,
-                            onResultsChange = { searchResults = it },
+                            onResultsChange = {
+                                searchResultsListState = LazyListState(
+                                    firstVisibleItemIndex = (it.size - 1).coerceAtLeast(0)
+                                )
+                                searchResults = it
+                            },
                             completedSearchQuery = completedSearchQuery,
                             onSearchCompleted = { completedSearchQuery = it },
                             resultsListState = searchResultsListState,
@@ -306,13 +312,19 @@ fun HanziWritingApp() {
                 }
                 "SettingsOptions" -> OptionsScreen(onBackClick = { settingsPage = null })
                 "SettingsAbout" -> AboutScreen(onBackClick = { settingsPage = null })
-                "WordPage" -> WordPage(
-                    word = currentWord.orEmpty(),
-                    listState = wordScrollStates.syncedTo(wordBackStack.size).last(),
-                    onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
-                    onComponentClick = { comp -> wordBackStack = wordBackStack + comp },
-                    onPracticeClick = { practiceCharacter = it }
-                )
+                // Each page in the stack is its own composition. Without the
+                // key, opening the same character again (its stroke tile) kept
+                // one composition with two scroll states, and going back did
+                // not restore the original position.
+                "WordPage" -> key(wordBackStack.size) {
+                    WordPage(
+                        word = currentWord.orEmpty(),
+                        listState = wordScrollStates.syncedTo(wordBackStack.size).last(),
+                        onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
+                        onComponentClick = { comp -> wordBackStack = wordBackStack + comp },
+                        onPracticeClick = { practiceCharacter = it }
+                    )
+                }
                 "Practice" -> PracticeScreen(
                     wordToPractice = practiceCharacter,
                     onBackClick = { practiceCharacter = null }
