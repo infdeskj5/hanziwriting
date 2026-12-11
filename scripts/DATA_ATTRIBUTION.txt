@@ -37,6 +37,16 @@ License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0
 The dictionary data is converted into the app's SQLite database and may be
 normalized during import.
 
+TATOEBA
+Example sentences and their English translations from Tatoeba
+https://tatoeba.org — exports: https://downloads.tatoeba.org/exports/per_language/
+License: Creative Commons Attribution 2.0 France (CC BY 2.0 FR)
+https://creativecommons.org/licenses/by/2.0/fr/
+Sentences are the work of the Tatoeba contributors. Changes made for this app:
+only Mandarin sentences of up to 30 characters that have an English translation
+are kept (one translation each), and each sentence is split into CC-CEDICT
+words so that its words can be opened in the app.
+
 MAKE ME A HANZI
 Make Me a Hanzi — Shaunak Kishore and contributors
 https://github.com/skishore/makemeahanzi

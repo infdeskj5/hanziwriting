@@ -111,3 +111,13 @@ data class WordLevelTag(
     val traditional: String,
     val level: String
 )
+
+/** A Tatoeba sentence with one English translation. [tokens] holds the
+ * sentence split into dictionary words, joined by `|` (build script). */
+@Entity(tableName = "example_sentences")
+data class ExampleSentence(
+    @PrimaryKey val id: Int,
+    val chinese: String,
+    val tokens: String,
+    val english: String
+)

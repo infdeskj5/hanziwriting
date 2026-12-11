@@ -83,6 +83,35 @@ interface HanziDao {
     """)
     suspend fun searchContaining(text: String): List<HanziCharacter>
 
+    /** Example sentences containing [word]: those where it is a whole word
+     * first, then sentences of at least six characters, shortest first. */
+    @Query("""
+        SELECT * FROM example_sentences
+        WHERE chinese LIKE '%' || :word || '%'
+        ORDER BY CASE WHEN ('|' || tokens || '|') LIKE '%|' || :word || '|%' THEN 0 ELSE 1 END,
+                 CASE WHEN LENGTH(chinese) < 6 THEN 1 ELSE 0 END,
+                 LENGTH(chinese),
+                 id
+        LIMIT :limit
+    """)
+    suspend fun getExampleSentences(word: String, limit: Int): List<ExampleSentence>
+
+    /** Single characters built from [component] (MakeMeAHanzi decomposition or
+     * radical), lowest HSK/TOCFL level first. */
+    @Query("""
+        SELECT h.* FROM hanzi_characters h
+        WHERE LENGTH(h.character) = 1 AND h.character != :component
+          AND (h.decomposition LIKE '%' || :component || '%' OR h.radical = :component)
+        ORDER BY IFNULL((SELECT MIN(CASE WHEN v.source = 'HSK'
+                          THEN CASE v.level WHEN '7-9' THEN 6 ELSE CAST(v.level AS INTEGER) - 1 END
+                          ELSE CASE v.level WHEN 'N1' THEN 0 WHEN 'N2' THEN 1 ELSE CAST(v.level AS INTEGER) + 1 END END)
+                         FROM vocabulary_entries v
+                         WHERE v.simplified = h.character OR v.traditional = h.character), 99),
+                 h.character
+        LIMIT $SEARCH_RESULT_LIMIT
+    """)
+    suspend fun getCharactersWithComponent(component: String): List<HanziCharacter>
+
     /** Every HSK/TOCFL level of [words], for ordering Hanzi search results. */
     @Query("SELECT simplified, traditional, source, level FROM vocabulary_entries WHERE simplified IN (:words) OR traditional IN (:words)")
     suspend fun getVocabularyLevelsForWords(words: List<String>): List<VocabularyLevelTag>

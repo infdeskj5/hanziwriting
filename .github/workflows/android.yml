@@ -73,10 +73,25 @@ jobs:
             head -n 1 "$ASSETS/tocfl-202307.csv" | grep -q '^ID,Traditional,Simplified,Pinyin,POS,Variants$'
           fi
 
+      # Example sentences with English translations. Tatoeba publishes fresh
+      # per-language exports; the language-pair links file keeps the download
+      # small (the full links export is ~150 MB).
+      - name: Download Tatoeba example sentences
+        run: |
+          set -euo pipefail
+          ASSETS="app/src/main/assets"
+          BASE="https://downloads.tatoeba.org/exports/per_language"
+          for file in cmn/cmn_sentences.tsv.bz2 eng/eng_sentences.tsv.bz2 cmn/cmn-eng_links.tsv.bz2; do
+            curl --fail --location --retry 5 --retry-delay 2 \
+              --user-agent "Mozilla/5.0 (compatible; HanziWritingBuild/1.0)" \
+              -o "$ASSETS/$(basename "$file")" "$BASE/$file"
+          done
+
       - name: Validate source assets
         run: |
           set -euo pipefail
-          for file in cedict_ts.u8 dictionary.txt graphics.txt hsk-3.0-words-all.json; do
+          for file in cedict_ts.u8 dictionary.txt graphics.txt hsk-3.0-words-all.json \
+                      cmn_sentences.tsv.bz2 eng_sentences.tsv.bz2 cmn-eng_links.tsv.bz2; do
             path="app/src/main/assets/$file"
             test -s "$path" || {
               echo "::error::Required source asset is missing or empty: $path"
@@ -103,7 +118,7 @@ jobs:
           path: |
             app/src/main/assets/hanzi_database_prebuilt.db
             app/src/main/assets/hanzi_vocabulary_metadata.db
-          key: hanzi-room-db-v4-${{ runner.os }}-${{ hashFiles('app/src/main/assets/cedict_ts.u8', 'app/src/main/assets/dictionary.txt', 'app/src/main/assets/graphics.txt', 'app/src/main/assets/hsk-3.0-words-all.json', 'app/src/main/assets/tocfl-words.json', 'app/src/main/assets/tocfl-202307.csv', 'scripts/build_prebuilt_db.py') }}
+          key: hanzi-room-db-v5-${{ runner.os }}-${{ hashFiles('app/src/main/assets/cedict_ts.u8', 'app/src/main/assets/dictionary.txt', 'app/src/main/assets/graphics.txt', 'app/src/main/assets/hsk-3.0-words-all.json', 'app/src/main/assets/tocfl-words.json', 'app/src/main/assets/tocfl-202307.csv', 'app/src/main/assets/cmn_sentences.tsv.bz2', 'app/src/main/assets/eng_sentences.tsv.bz2', 'app/src/main/assets/cmn-eng_links.tsv.bz2', 'scripts/build_prebuilt_db.py') }}
 
       - name: Generate prebuilt Room database
         if: steps.hanzi-db-cache.outputs.cache-hit != 'true'
@@ -135,7 +150,10 @@ jobs:
             app/src/main/assets/graphics.txt \
             app/src/main/assets/hsk-3.0-words-all.json \
             app/src/main/assets/tocfl-words.json \
-            app/src/main/assets/tocfl-202307.csv
+            app/src/main/assets/tocfl-202307.csv \
+            app/src/main/assets/cmn_sentences.tsv.bz2 \
+            app/src/main/assets/eng_sentences.tsv.bz2 \
+            app/src/main/assets/cmn-eng_links.tsv.bz2
           test -s app/src/main/assets/hanzi_database_prebuilt.db
           test -s app/src/main/assets/hanzi_vocabulary_metadata.db
 

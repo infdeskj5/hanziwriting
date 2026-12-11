@@ -178,6 +178,7 @@ fun AboutScreen(onBackClick: () -> Unit) {
                 DataSource("Make Me a Hanzi", "Strokes and components · LGPL-3.0, Arphic Public License")
                 DataSource("HSK 3.0 word list by Gushi", "CC BY-SA 4.0")
                 DataSource("TOCFL vocabulary by LinZi", "CC BY-SA 4.0")
+                DataSource("Tatoeba", "Example sentences and translations · CC BY 2.0 FR")
             }
         }
         Spacer(modifier = Modifier.height(4.dp))

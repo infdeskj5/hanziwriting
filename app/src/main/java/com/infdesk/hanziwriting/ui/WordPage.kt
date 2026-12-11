@@ -5,6 +5,8 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.ClickableText
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -14,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,13 +25,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import com.infdesk.hanziwriting.data.AppDatabase
+import com.infdesk.hanziwriting.data.ExampleSentence
 import com.infdesk.hanziwriting.data.HanziCharacter
+import com.infdesk.hanziwriting.data.HanziDao
+import com.infdesk.hanziwriting.data.SEARCH_RESULT_LIMIT
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import com.infdesk.hanziwriting.utils.DebugLog
 import com.infdesk.hanziwriting.utils.DictionaryReadings
 import com.infdesk.hanziwriting.utils.PinyinUtils
@@ -49,11 +62,50 @@ private fun parseStrokeAnimationData(rawJson: String): StrokeAnimationData? = ru
     StrokeAnimationData(medians, strokes).takeIf { it.medians.isNotEmpty() }
 }.getOrNull()
 
+/** What one Word Details page in the back stack remembers while another page
+ * is opened on top of it: scroll position and which sections are expanded. */
+class WordPageState {
+    val listState = LazyListState()
+    var sentencesExpanded by mutableStateOf(false)
+    var wordsExpanded by mutableStateOf(false)
+    var charactersExpanded by mutableStateOf(false)
+}
+
+/** Sentences shown before "Show more", and loaded at most. */
+private const val SENTENCES_COLLAPSED = 4
+private const val SENTENCES_MAX = 20
+
+/** Example sentences, words containing a character and characters built from
+ * it, loaded alongside the dictionary data. */
+private class RelatedData(
+    val sentences: List<ExampleSentence> = emptyList(),
+    val words: List<String> = emptyList(),
+    val characters: List<String> = emptyList()
+)
+
+private suspend fun loadRelated(dao: HanziDao, word: String, forms: List<String>): RelatedData {
+    val sentences = LinkedHashMap<Int, ExampleSentence>()
+    for (form in forms) {
+        dao.getExampleSentences(form, SENTENCES_MAX).forEach { sentences.putIfAbsent(it.id, it) }
+    }
+    val isCharacter = word.codePointCount(0, word.length) == 1
+    if (!isCharacter) return RelatedData(sentences.values.take(SENTENCES_MAX))
+    // Curriculum words first (lowest level first), then the rest, shortest first.
+    val words = LinkedHashSet<String>()
+    for (form in forms) dao.searchVocabularyContaining(form).forEach { words += it.character }
+    for (form in forms) dao.searchContaining(form).forEach { words += it.character }
+    return RelatedData(
+        sentences = sentences.values.take(SENTENCES_MAX),
+        words = words.filter { it.length > 1 }.take(SEARCH_RESULT_LIMIT),
+        characters = dao.getCharactersWithComponent(word).map { it.character }
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WordPage(
     word: String,
-    listState: LazyListState,
+    pageState: WordPageState,
     onBackClick: () -> Unit,
     onComponentClick: (String) -> Unit,
     onPracticeClick: (String) -> Unit
@@ -69,6 +121,7 @@ fun WordPage(
     var hskLevels by remember { mutableStateOf<List<String>>(emptyList()) }
     // Every pronunciation with its own senses (还: hái, huán).
     var readings by remember { mutableStateOf<List<DictionaryReadings.Reading>>(emptyList()) }
+    var related by remember { mutableStateOf(RelatedData()) }
     var isLoading by remember { mutableStateOf(true) }
     var showAddToListDialog by remember { mutableStateOf(false) }
 
@@ -104,6 +157,18 @@ fun WordPage(
                 .filter { it != word }
         }
         alternateSectionTitle = if (isTraditionalInput) "Simplified Chinese" else "Traditional Chinese"
+        // Runs next to the dictionary queries below. It is part of the first
+        // layout (not added later), so a restored scroll position is exact.
+        val relatedJob = async {
+            try {
+                loadRelated(dao, word, (listOf(word) + alternateForms).distinct())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                DebugLog.e("WordPage", "Related data failed for $word", error)
+                RelatedData()
+            }
+        }
         // CC-CEDICT is keyed by Simplified form. Traditional input is resolved via
         // the prebuilt form-pair table, but the form the user opened remains visible.
         // MakeMeAHanzi has its own rows for traditional glyphs (這 is ⿺辶言, while
@@ -154,6 +219,7 @@ fun WordPage(
         hskLevels = dao.getHskLevelsForWord(canonicalWord).ifEmpty {
             dao.getHskLevelsForWord(word)
         }
+        related = relatedJob.await()
         isLoading = false
     }
 
@@ -200,7 +266,7 @@ fun WordPage(
                 }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    state = listState,
+                    state = pageState.listState,
                     contentPadding = PaddingValues(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {
@@ -384,6 +450,40 @@ fun WordPage(
                             }
                         }
                     }
+                    val highlightForms = (listOf(word) + alternateForms).toSet()
+                    if (related.sentences.isNotEmpty()) {
+                        item(key = "example-sentences") {
+                            ExampleSentencesSection(
+                                sentences = related.sentences,
+                                highlight = highlightForms,
+                                expanded = pageState.sentencesExpanded,
+                                onToggle = { pageState.sentencesExpanded = !pageState.sentencesExpanded },
+                                onWordClick = { token -> if (token !in highlightForms) onComponentClick(token) }
+                            )
+                        }
+                    }
+                    if (related.words.isNotEmpty()) {
+                        item(key = "words-with-character") {
+                            ExpandableWordsSection(
+                                title = "Words with $word",
+                                items = related.words,
+                                expanded = pageState.wordsExpanded,
+                                onToggle = { pageState.wordsExpanded = !pageState.wordsExpanded },
+                                onItemClick = onComponentClick
+                            )
+                        }
+                    }
+                    if (related.characters.isNotEmpty()) {
+                        item(key = "characters-with-component") {
+                            ExpandableWordsSection(
+                                title = "Characters with $word",
+                                items = related.characters,
+                                expanded = pageState.charactersExpanded,
+                                onToggle = { pageState.charactersExpanded = !pageState.charactersExpanded },
+                                onItemClick = onComponentClick
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -493,3 +593,157 @@ private fun StrokeAnimationTile(
 
 /** Two tiles side by side still fit a 360dp-wide phone. */
 private val STROKE_TILE_SIZE = 140.dp
+
+/** Tatoeba sentences; tapping a word in one opens that word. */
+@Composable
+private fun ExampleSentencesSection(
+    sentences: List<ExampleSentence>,
+    highlight: Set<String>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onWordClick: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("Example Sentences", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Tap a word to open it.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        val shown = if (expanded) sentences else sentences.take(SENTENCES_COLLAPSED)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            shown.forEach { sentence ->
+                SentenceCard(sentence, highlight, onWordClick)
+            }
+        }
+        if (sentences.size > SENTENCES_COLLAPSED) {
+            TextButton(onClick = onToggle) {
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(if (expanded) "Show fewer" else "Show ${sentences.size - SENTENCES_COLLAPSED} more")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SentenceCard(
+    sentence: ExampleSentence,
+    highlight: Set<String>,
+    onWordClick: (String) -> Unit
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val text = remember(sentence.id, highlight, primary) {
+        buildAnnotatedString {
+            sentence.tokens.split('|').forEach { token ->
+                val isWord = token.any { it.code in 0x3400..0x9FFF || it.isSurrogate() }
+                if (isWord) pushStringAnnotation(WORD_TAG, token)
+                if (token in highlight) {
+                    withStyle(SpanStyle(color = primary, fontWeight = FontWeight.Bold)) { append(token) }
+                } else {
+                    append(token)
+                }
+                if (isWord) pop()
+            }
+        }
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            ClickableText(
+                text = text,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                onClick = { offset ->
+                    text.getStringAnnotations(WORD_TAG, offset, offset)
+                        .firstOrNull()
+                        ?.let { onWordClick(it.item) }
+                }
+            )
+            Text(
+                sentence.english,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+    }
+}
+
+private const val WORD_TAG = "word"
+
+/** A collapsed-by-default list of words or characters as tappable chips. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExpandableWordsSection(
+    title: String,
+    items: List<String>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onItemClick: (String) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(
+                    if (items.size >= SEARCH_RESULT_LIMIT) "$SEARCH_RESULT_LIMIT+" else "${items.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand"
+                )
+            }
+            if (expanded) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items.forEach { item ->
+                        Surface(
+                            onClick = { onItemClick(item) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ) {
+                            Text(
+                                item,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

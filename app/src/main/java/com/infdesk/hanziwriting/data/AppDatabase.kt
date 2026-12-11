@@ -16,9 +16,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HanziWordForm::class,
         VocabularyEntry::class,
         StudyListBinding::class,
-        DictionaryEntry::class
+        DictionaryEntry::class,
+        ExampleSentence::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -99,6 +100,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS example_sentences (id INTEGER NOT NULL, chinese TEXT NOT NULL, tokens TEXT NOT NULL, english TEXT NOT NULL, PRIMARY KEY(id))"
+                )
+            }
+        }
+
         fun hasPrebuiltDatabase(context: Context): Boolean =
             context.applicationContext.assets.list("")?.contains(PREBUILT_DATABASE_ASSET) == true
 
@@ -118,7 +127,7 @@ abstract class AppDatabase : RoomDatabase() {
                         builder.createFromAsset(PREBUILT_DATABASE_ASSET)
                     }
                     val instance = builder
-                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                         .fallbackToDestructiveMigration()
                         .build()
                     INSTANCE = instance

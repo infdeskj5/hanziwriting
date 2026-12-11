@@ -151,7 +151,7 @@ fun HanziWritingApp() {
     // One scroll position per Word Details page in wordBackStack (same index),
     // so going back from a component restores where the user was. A plain
     // list: it is only synced to the stack's depth during composition.
-    val wordScrollStates = remember { ArrayList<LazyListState>() }
+    val wordScrollStates = remember { ArrayList<WordPageState>() }
     var practiceCharacter by remember { mutableStateOf<String?>(null) }
     var practiceListId by remember { mutableStateOf<Int?>(null) }
     var listContentsId by remember { mutableStateOf<Int?>(null) }
@@ -338,7 +338,7 @@ fun HanziWritingApp() {
                     "WordPage" -> key(wordBackStack.size) {
                         WordPage(
                             word = currentWord.orEmpty(),
-                            listState = wordScrollStates.syncedTo(wordBackStack.size).last(),
+                            pageState = wordScrollStates.syncedTo(wordBackStack.size).last(),
                             onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
                             onComponentClick = { comp -> wordBackStack = wordBackStack + comp },
                             onPracticeClick = { practiceCharacter = it }
@@ -413,8 +413,8 @@ fun HanziWritingApp() {
 
 /** Keeps exactly [depth] scroll states: drops those of popped pages and adds
  * fresh ones for pushed pages. */
-private fun ArrayList<LazyListState>.syncedTo(depth: Int): ArrayList<LazyListState> {
+private fun ArrayList<WordPageState>.syncedTo(depth: Int): ArrayList<WordPageState> {
     while (size > depth) removeAt(lastIndex)
-    while (size < depth) add(LazyListState())
+    while (size < depth) add(WordPageState())
     return this
 }

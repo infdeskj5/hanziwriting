@@ -10,6 +10,7 @@ Python standard library only. Run from the repository root:
 from __future__ import annotations
 
 import argparse
+import bz2
 import collections
 import csv
 import json
@@ -22,6 +23,16 @@ from typing import Any, Iterable
 ROOM_DATABASE_VERSION = 3
 METADATA_DATABASE_VERSION = 1
 CEDICT_PATTERN = re.compile(r"^(\S+)\s+(\S+)\s+\[(.+?)\]\s+/(.+)/$")
+
+# Tatoeba exports (CC BY 2.0 FR), downloaded by CI next to the other sources.
+TATOEBA_CMN = "cmn_sentences.tsv.bz2"
+TATOEBA_ENG = "eng_sentences.tsv.bz2"
+TATOEBA_LINKS = "cmn-eng_links.tsv.bz2"
+# Short sentences make better examples and keep the database small.
+SENTENCE_MAX_CHARS = 30
+# Segmented sentences store their words joined by this separator.
+TOKEN_SEPARATOR = "|"
+MAX_WORD_LENGTH = 8
 
 MAIN_SCHEMA = """
 CREATE TABLE hanzi_characters (
@@ -85,6 +96,13 @@ CREATE TABLE dictionary_entries (
 );
 CREATE INDEX index_dictionary_entries_simplified ON dictionary_entries(simplified);
 CREATE INDEX index_dictionary_entries_traditional ON dictionary_entries(traditional);
+CREATE TABLE example_sentences (
+    id INTEGER NOT NULL,
+    chinese TEXT NOT NULL,
+    tokens TEXT NOT NULL,
+    english TEXT NOT NULL,
+    PRIMARY KEY(id)
+);
 """
 
 METADATA_SCHEMA = """
@@ -203,6 +221,103 @@ def parse_cedict(path: Path, main: sqlite3.Connection) -> tuple[set[tuple[str, s
     )
 
     return forms, traditional_counts
+
+
+def is_cjk(char: str) -> bool:
+    code = ord(char)
+    return (
+        0x3400 <= code <= 0x4DBF or 0x4E00 <= code <= 0x9FFF or 0xF900 <= code <= 0xFAFF
+        or 0x20000 <= code <= 0x2FA1F
+    )
+
+
+def segment(text: str, words: set[str], preferred: set[str]) -> list[str]:
+    """Splits a Chinese sentence into dictionary words.
+
+    Runs of Chinese characters are split into the fewest dictionary words
+    (CC-CEDICT, both scripts), so every word the app makes tappable has a page.
+    Ties prefer more HSK/TOCFL words, then longer early words. Anything that is
+    not a Chinese character (punctuation, Latin words, digits) is kept as its
+    own token, one run per character class.
+    """
+    tokens: list[str] = []
+    index = 0
+    while index < len(text):
+        if not is_cjk(text[index]):
+            end = index + 1
+            if text[index].isalnum():
+                while end < len(text) and text[end].isalnum() and not is_cjk(text[end]):
+                    end += 1
+            tokens.append(text[index:end])
+            index = end
+            continue
+        end = index
+        while end < len(text) and is_cjk(text[end]):
+            end += 1
+        run = text[index:end]
+        # best[i] = (segments, -curriculum words, tokens) for run[:i]
+        best: list[tuple[int, int, list[str]] | None] = [None] * (len(run) + 1)
+        best[0] = (0, 0, [])
+        for i in range(1, len(run) + 1):
+            for j in range(max(0, i - MAX_WORD_LENGTH), i):
+                previous = best[j]
+                piece = run[j:i]
+                if previous is None or (i - j > 1 and piece not in words):
+                    continue
+                candidate = (previous[0] + 1, previous[1] - (piece in preferred), previous[2] + [piece])
+                current = best[i]
+                if current is None or candidate[:2] < current[:2]:
+                    best[i] = candidate
+        tokens.extend(best[len(run)][2])
+        index = end
+    return tokens
+
+
+def parse_tatoeba(assets: Path, main: sqlite3.Connection, preferred: set[str]) -> int:
+    """Chinese example sentences with an English translation, pre-segmented."""
+    words = {
+        row[0] for row in main.execute("SELECT simplified FROM dictionary_entries")
+    } | {
+        row[0] for row in main.execute("SELECT traditional FROM dictionary_entries")
+    }
+    links: dict[int, list[int]] = collections.defaultdict(list)
+    with bz2.open(require_file(assets, TATOEBA_LINKS), "rt", encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                links[int(parts[0])].append(int(parts[1]))
+    chinese: dict[int, str] = {}
+    with bz2.open(require_file(assets, TATOEBA_CMN), "rt", encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) != 3 or not parts[0].isdigit():
+                continue
+            sentence_id, text = int(parts[0]), parts[2].strip()
+            if (sentence_id in links and 0 < len(text) <= SENTENCE_MAX_CHARS
+                    and any(is_cjk(char) for char in text)):
+                chinese[sentence_id] = text.replace(TOKEN_SEPARATOR, "\uFF5C")
+    wanted = {eng for cmn in chinese for eng in links[cmn]}
+    english: dict[int, str] = {}
+    with bz2.open(require_file(assets, TATOEBA_ENG), "rt", encoding="utf-8") as handle:
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) == 3 and parts[0].isdigit() and int(parts[0]) in wanted:
+                english[int(parts[0])] = parts[2].strip()
+    rows: list[tuple[int, str, str, str]] = []
+    seen: set[str] = set()
+    for sentence_id in sorted(chinese):
+        text = chinese[sentence_id]
+        translations = [english[eng] for eng in sorted(links[sentence_id]) if eng in english]
+        if not translations or text in seen:
+            continue
+        seen.add(text)
+        tokens = segment(text, words, preferred)
+        # The oldest linked translation is usually the original sentence.
+        rows.append((sentence_id, text, TOKEN_SEPARATOR.join(tokens), translations[0]))
+    main.executemany(
+        "INSERT INTO example_sentences (id,chinese,tokens,english) VALUES (?,?,?,?)", rows
+    )
+    return len(rows)
 
 
 def parse_makemeahanzi_dictionary(path: Path, main: sqlite3.Connection) -> int:
@@ -623,6 +738,8 @@ def build(assets: Path, main_path: Path, metadata_path: Path) -> None:
         )
         all_entries = hsk_entries + tocfl_entries
         traditional_aliases = add_traditional_graphics_aliases(main, forms)
+        curriculum_words = {entry[3] for entry in all_entries} | {entry[4] for entry in all_entries}
+        sentence_count = parse_tatoeba(assets, main, curriculum_words)
 
         # Fresh installs receive the complete dataset inside the prebuilt Room DB.
         # Keep an identical companion metadata DB only for in-place upgrades from
@@ -637,6 +754,7 @@ def build(assets: Path, main_path: Path, metadata_path: Path) -> None:
         print(f"HSK 2025-syllabus entries: {len(hsk_entries):,}")
         print(f"TOCFL entries: {len(tocfl_entries):,}")
         print(f"Traditional animation aliases with source graphics: {traditional_aliases:,}")
+        print(f"Tatoeba example sentences: {sentence_count:,}")
     finally:
         main.close()
         metadata.close()
@@ -651,7 +769,7 @@ def validate(main_path: Path, metadata_path: Path) -> None:
         {
             "hanzi_characters", "hanzi_graphics", "practice_lists", "list_items",
             "hanzi_word_forms", "vocabulary_entries", "study_list_bindings",
-            "dictionary_entries"
+            "dictionary_entries", "example_sentences"
         }
     )
     metadata_counts = check_db(
@@ -663,6 +781,8 @@ def validate(main_path: Path, metadata_path: Path) -> None:
         raise ValueError("The main Room database has no dictionary or stroke-graphics records")
     if main_counts["dictionary_entries"] <= 0:
         raise ValueError("The main Room database has no CC-CEDICT entries")
+    if main_counts["example_sentences"] <= 0:
+        raise ValueError("The main Room database has no Tatoeba example sentences")
     if main_counts["hanzi_word_forms"] <= 0 or main_counts["vocabulary_entries"] <= 0:
         raise ValueError("The main Room database is missing prebuilt script/vocabulary metadata")
     if metadata_counts["hanzi_word_forms"] <= 0:

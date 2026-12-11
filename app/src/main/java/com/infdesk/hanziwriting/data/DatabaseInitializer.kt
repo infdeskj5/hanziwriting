@@ -14,7 +14,7 @@ object DatabaseInitializer {
     private const val KEY_INIT_VERSION = "init_version"
     // Version 6 adds prebuilt traditional/simplified pairs and HSK/TOCFL metadata.
     // Version 7 adds the unmerged CC-CEDICT entries (all pronunciations).
-    private const val CURRENT_INIT_VERSION = 7
+    private const val CURRENT_INIT_VERSION = 8
 
     fun needsInitialization(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -45,11 +45,14 @@ object DatabaseInitializer {
                         "The prebuilt Hanzi database is empty or incomplete."
                     }
                     DebugLog.d("DBInit", "Prebuilt DB opened: $characterCount characters, $graphicsCount graphics")
-                    if (scalarCount(sqlite, "SELECT COUNT(*) FROM dictionary_entries") == 0L) {
-                        // Upgraded install: Room created the table empty.
+                    // Upgraded install: Room created these tables empty.
+                    val missingTables = PREBUILT_ONLY_TABLES.filter { (table, _) ->
+                        scalarCount(sqlite, "SELECT COUNT(*) FROM $table") == 0L
+                    }
+                    if (missingTables.isNotEmpty()) {
                         AppState.initMessage = "Updating dictionary…"
                         AppState.initProgress = 0.50f
-                        importDictionaryEntries(context, sqlite)
+                        importFromPrebuilt(context, sqlite, missingTables)
                     }
                 } else {
                     // Development fallback for local builds that do not run the CI
@@ -109,14 +112,21 @@ object DatabaseInitializer {
     private fun scalarCount(db: androidx.sqlite.db.SupportSQLiteDatabase, query: String): Long =
         db.query(query).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
 
+    /** Tables that only the prebuilt asset fills, with their columns. */
+    private val PREBUILT_ONLY_TABLES = listOf(
+        "dictionary_entries" to "id, simplified, traditional, pinyin, definition",
+        "example_sentences" to "id, chinese, tokens, english"
+    )
+
     /**
-     * Upgrade-only path: copy the CC-CEDICT entries from the bundled prebuilt
-     * database with SQL. Only the dictionary table is read; the user's lists and
-     * every other table are untouched.
+     * Upgrade-only path: copy [tables] from the bundled prebuilt database with
+     * SQL. Only those tables are read; the user's lists and every other table
+     * are untouched.
      */
-    private fun importDictionaryEntries(
+    private fun importFromPrebuilt(
         context: Context,
-        destination: androidx.sqlite.db.SupportSQLiteDatabase
+        destination: androidx.sqlite.db.SupportSQLiteDatabase,
+        tables: List<Pair<String, String>>
     ) {
         val cachedFile = File(context.cacheDir, "hanzi_dictionary_import.db")
         context.assets.open(AppDatabase.PREBUILT_DATABASE_ASSET).use { input ->
@@ -128,10 +138,11 @@ object DatabaseInitializer {
             attached = true
             destination.beginTransaction()
             try {
-                destination.execSQL(
-                    "INSERT OR IGNORE INTO dictionary_entries (id, simplified, traditional, pinyin, definition) " +
-                        "SELECT id, simplified, traditional, pinyin, definition FROM dictionary_source.dictionary_entries"
-                )
+                for ((table, columns) in tables) {
+                    destination.execSQL(
+                        "INSERT OR IGNORE INTO $table ($columns) SELECT $columns FROM dictionary_source.$table"
+                    )
+                }
                 destination.setTransactionSuccessful()
             } finally {
                 destination.endTransaction()
@@ -140,9 +151,11 @@ object DatabaseInitializer {
             if (attached) runCatching { destination.execSQL("DETACH DATABASE dictionary_source") }
             cachedFile.delete()
         }
-        val entries = scalarCount(destination, "SELECT COUNT(*) FROM dictionary_entries")
-        check(entries > 0L) { "The prebuilt dictionary entries are missing." }
-        DebugLog.d("DBInit", "Dictionary entries imported: $entries")
+        for ((table, _) in tables) {
+            val rows = scalarCount(destination, "SELECT COUNT(*) FROM $table")
+            check(rows > 0L) { "The prebuilt $table rows are missing." }
+            DebugLog.d("DBInit", "Imported $table: $rows")
+        }
     }
 
     /**
