@@ -16,6 +16,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
@@ -188,103 +191,86 @@ fun HanziWritingApp() {
         settingsPage != null -> "Settings$settingsPage"
         else -> currentScreen.name
     }
-    // Read the system navigation-bar inset here, in a composable that is always
-    // on screen. Compose only tracks window insets while something reads them:
-    // before, the bottom bar (top-level tabs) and the child-page padding were
-    // the only readers, so every switch between them briefly stopped and
-    // restarted tracking, and the first frame after a switch could use a
-    // different inset (the page jumped up for one frame on returning to Search).
     val systemNavigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val latestNavigationBottom by rememberUpdatedState(systemNavigationBottom)
+    val systemBarsPadding = WindowInsets.systemBars.asPaddingValues()
+    val layoutDirection = LocalLayoutDirection.current
     LaunchedEffect(displayState) {
         DebugLog.d("Route", "display=$displayState")
         // Any route can create a list (Add to List dialogs, Settings), so refresh
         // the small list table whenever Lists becomes visible. Unchanged data is
         // structurally equal, so it causes no recomposition or scroll change.
         if (displayState == "Lists") reloadLists()
-        // Measurement only: the inset on the first frames after a page change,
-        // to confirm it stays constant across navigation.
-        repeat(3) { frame ->
-            withFrameNanos { }
-            DebugLog.d("Insets", "display=$displayState frame=$frame navBottom=$latestNavigationBottom")
-        }
     }
     val isTopLevel = displayState == "Search" || displayState == "Lists" || displayState == "Settings"
     // Back from Lists or Settings returns to Search instead of leaving the app.
     BackHandler(enabled = isTopLevel && currentScreen != Screen.Search) {
         currentScreen = Screen.Search
     }
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            // Render the bar only on the three top-level tabs. It used to stay in
-            // place on child pages with alpha 0, but an invisible NavigationBar
-            // still absorbs touches, which swallowed taps on bottom buttons such
-            // as Word Details "Practice" and the practice "Done" button. Child
-            // pages never use the Scaffold's bottom padding, so removing the bar
-            // does not move any content.
-            if (isTopLevel) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 0.dp
-                ) {
-                    // Material 3 1.2's colors(...) overload leaves every colour not
-                    // passed as Unspecified (rendered black), so set all of them.
-                    val itemColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        disabledIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                        disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                    )
-                    Screen.entries.forEach { screen ->
-                        NavigationBarItem(
-                            icon = { Icon(screen.icon, contentDescription = screen.title) },
-                            label = { Text(screen.title) },
-                            selected = currentScreen == screen,
-                            colors = itemColors,
-                            onClick = {
-                                currentScreen = screen
-                                wordBackStack = emptyList()
-                                practiceCharacter = null
-                                practiceListId = null
-                                listContentsId = null
-                                selectedListItems = emptySet()
-                                customPracticeItems = null
-                                settingsPage = null
-                            }
+    // A child page must not leave the search field focused (and its keyboard
+    // open) underneath it.
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(isTopLevel) {
+        if (!isTopLevel) focusManager.clearFocus(force = true)
+    }
+
+    // Two layers. The tabs layer (Search, Lists or Settings plus the bottom bar)
+    // is always composed and laid out, even while a child page is open. Child
+    // pages (Word Details, Practice, List Contents, Options, About) are an opaque
+    // layer drawn over it. Going back only removes that layer, so the tab page
+    // and the bar are already in their final place: they are never rebuilt, and
+    // no first frame can show them at a different position (rebuilding them put
+    // the results and the bar slightly lower for one frame).
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                // Hidden, not removed: alpha 0 skips drawing, and the cleared
+                // semantics keep TalkBack out of it. Touches never reach it,
+                // because the child layer's Surface covers the whole screen.
+                .graphicsLayer { alpha = if (isTopLevel) 1f else 0f }
+                .then(if (isTopLevel) Modifier else Modifier.clearAndSetSemantics { })
+        ) {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                bottomBar = {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        tonalElevation = 0.dp
+                    ) {
+                        // Material 3 1.2's colors(...) overload leaves every colour not
+                        // passed as Unspecified (rendered black), so set all of them.
+                        val itemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            disabledIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                         )
+                        Screen.entries.forEach { screen ->
+                            NavigationBarItem(
+                                icon = { Icon(screen.icon, contentDescription = screen.title) },
+                                label = { Text(screen.title) },
+                                selected = currentScreen == screen,
+                                colors = itemColors,
+                                onClick = {
+                                    currentScreen = screen
+                                    wordBackStack = emptyList()
+                                    practiceCharacter = null
+                                    practiceListId = null
+                                    listContentsId = null
+                                    selectedListItems = emptySet()
+                                    customPracticeItems = null
+                                    settingsPage = null
+                                }
+                            )
+                        }
                     }
                 }
-            }
-        }
-    ) { paddingValues ->
-        // The bottom bar's inset applies only to the three top-level tabs; child
-        // pages use the full height above the system navigation area.
-        val mainTabContent = isTopLevel
-        val layoutDirection = LocalLayoutDirection.current
-        val contentPadding = PaddingValues(
-            start = paddingValues.calculateStartPadding(layoutDirection),
-            top = paddingValues.calculateTopPadding(),
-            end = paddingValues.calculateEndPadding(layoutDirection),
-            bottom = if (mainTabContent) {
-                paddingValues.calculateBottomPadding()
-            } else {
-                // No app NavigationBar on child pages, but the Android system
-                // navigation area must still remain unobstructed.
-                systemNavigationBottom
-            }
-        )
-        // Deliberately switch pages directly instead of Crossfade. Crossfade keeps
-        // both pages composed for its duration; WordPage contains looping stroke
-        // animations, so that doubles rendering work during navigation and caused
-        // avoidable frame drops on mid-range devices.
-        Box(Modifier.fillMaxSize().padding(contentPadding)) {
-            when (displayState) {
-                "Search", "Lists", "Settings" -> {
+            ) { paddingValues ->
+                Box(Modifier.fillMaxSize().padding(paddingValues)) {
                     when (currentScreen) {
                         Screen.Search -> SearchScreen(
                             searchQuery = searchQuery,
@@ -324,81 +310,102 @@ fun HanziWritingApp() {
                         )
                     }
                 }
-                "SettingsOptions" -> OptionsScreen(onBackClick = { settingsPage = null })
-                "SettingsAbout" -> AboutScreen(onBackClick = { settingsPage = null })
-                // Each page in the stack is its own composition. Without the
-                // key, opening the same character again (its stroke tile) kept
-                // one composition with two scroll states, and going back did
-                // not restore the original position.
-                "WordPage" -> key(wordBackStack.size) {
-                    WordPage(
-                        word = currentWord.orEmpty(),
-                        listState = wordScrollStates.syncedTo(wordBackStack.size).last(),
-                        onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
-                        onComponentClick = { comp -> wordBackStack = wordBackStack + comp },
-                        onPracticeClick = { practiceCharacter = it }
+            }
+        }
+        if (!isTopLevel) {
+            // Material 3 Surface blocks touches to the tabs layer underneath.
+            // Child pages use the full height above the system navigation area.
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground
+            ) {
+                Box(
+                    Modifier.fillMaxSize().padding(
+                        start = systemBarsPadding.calculateStartPadding(layoutDirection),
+                        top = systemBarsPadding.calculateTopPadding(),
+                        end = systemBarsPadding.calculateEndPadding(layoutDirection),
+                        bottom = systemNavigationBottom
                     )
-                }
-                "Practice" -> PracticeScreen(
-                    wordToPractice = practiceCharacter,
-                    onBackClick = { practiceCharacter = null }
-                )
-                "ListContents" -> {
-                    val activeListId = listContentsId
-                    if (activeListId != null) {
-                        ListContentsScreen(
-                            listId = activeListId,
-                            listState = listContentsListState,
-                            cachedName = listContentsName,
-                            cachedItems = listContentsItems,
-                            onItemsLoaded = { name, items ->
-                                if (listContentsItems == null) {
-                                    // First load of this list: open scrolled to the
-                                    // bottom (the first-added item). The LazyColumn is
-                                    // first composed with this state, so the top is
-                                    // never shown for a frame. Later refreshes keep
-                                    // the user's position.
-                                    listContentsListState = LazyListState(
-                                        firstVisibleItemIndex = (items.size - 1).coerceAtLeast(0)
-                                    )
+                ) {
+                    when (displayState) {
+                    "SettingsOptions" -> OptionsScreen(onBackClick = { settingsPage = null })
+                    "SettingsAbout" -> AboutScreen(onBackClick = { settingsPage = null })
+                    // Each page in the stack is its own composition. Without the
+                    // key, opening the same character again (its stroke tile) kept
+                    // one composition with two scroll states, and going back did
+                    // not restore the original position.
+                    "WordPage" -> key(wordBackStack.size) {
+                        WordPage(
+                            word = currentWord.orEmpty(),
+                            listState = wordScrollStates.syncedTo(wordBackStack.size).last(),
+                            onBackClick = { wordBackStack = wordBackStack.dropLast(1) },
+                            onComponentClick = { comp -> wordBackStack = wordBackStack + comp },
+                            onPracticeClick = { practiceCharacter = it }
+                        )
+                    }
+                    "Practice" -> PracticeScreen(
+                        wordToPractice = practiceCharacter,
+                        onBackClick = { practiceCharacter = null }
+                    )
+                    "ListContents" -> {
+                        val activeListId = listContentsId
+                        if (activeListId != null) {
+                            ListContentsScreen(
+                                listId = activeListId,
+                                listState = listContentsListState,
+                                cachedName = listContentsName,
+                                cachedItems = listContentsItems,
+                                onItemsLoaded = { name, items ->
+                                    if (listContentsItems == null) {
+                                        // First load of this list: open scrolled to the
+                                        // bottom (the first-added item). The LazyColumn is
+                                        // first composed with this state, so the top is
+                                        // never shown for a frame. Later refreshes keep
+                                        // the user's position.
+                                        listContentsListState = LazyListState(
+                                            firstVisibleItemIndex = (items.size - 1).coerceAtLeast(0)
+                                        )
+                                    }
+                                    listContentsName = name
+                                    listContentsItems = items
+                                },
+                                selectedItems = selectedListItems,
+                                onSelectionChange = { selectedListItems = it },
+                                onBackClick = {
+                                    listContentsId = null
+                                    listContentsItems = null
+                                    selectedListItems = emptySet()
+                                },
+                                onWordClick = { item -> wordBackStack = listOf(item) },
+                                onPracticeItemClick = { item -> practiceCharacter = item },
+                                onPracticeSelectedClick = { selected ->
+                                    Diagnostics.mark("customPracticeTap:${selected.size}")
+                                    customPracticeItems = selected
                                 }
-                                listContentsName = name
-                                listContentsItems = items
-                            },
-                            selectedItems = selectedListItems,
-                            onSelectionChange = { selectedListItems = it },
-                            onBackClick = {
-                                listContentsId = null
-                                listContentsItems = null
-                                selectedListItems = emptySet()
-                            },
-                            onWordClick = { item -> wordBackStack = listOf(item) },
-                            onPracticeItemClick = { item -> practiceCharacter = item },
-                            onPracticeSelectedClick = { selected ->
-                                Diagnostics.mark("customPracticeTap:${selected.size}")
-                                customPracticeItems = selected
-                            }
-                        )
-                    } else {
-                        Spacer(Modifier.fillMaxSize())
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxSize())
+                        }
+                    }
+                    "CustomListPractice" -> PracticeScreen(
+                        wordToPractice = customPracticeItems.orEmpty().joinToString(""),
+                        onBackClick = { customPracticeItems = null }
+                    )
+                    "ListPractice" -> {
+                        val activeListId = practiceListId
+                        if (activeListId != null) {
+                            ListPracticeScreen(
+                                listId = activeListId,
+                                onBackClick = { practiceListId = null }
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxSize())
+                        }
+                    }
+                        else -> Spacer(Modifier.fillMaxSize())
                     }
                 }
-                "CustomListPractice" -> PracticeScreen(
-                    wordToPractice = customPracticeItems.orEmpty().joinToString(""),
-                    onBackClick = { customPracticeItems = null }
-                )
-                "ListPractice" -> {
-                    val activeListId = practiceListId
-                    if (activeListId != null) {
-                        ListPracticeScreen(
-                            listId = activeListId,
-                            onBackClick = { practiceListId = null }
-                        )
-                    } else {
-                        Spacer(Modifier.fillMaxSize())
-                    }
-                }
-                else -> Spacer(Modifier.fillMaxSize())
             }
         }
     }
